@@ -1,0 +1,61 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: gofmt
+        run: |
+          unformatted=$(gofmt -l cmd internal)
+          if [ -n "$unformatted" ]; then
+            echo "these files need gofmt:"
+            echo "$unformatted"
+            exit 1
+          fi
+      - name: vet (CGO_ENABLED=0)
+        run: CGO_ENABLED=0 go vet ./internal/...
+      - name: build internal (CGO_ENABLED=0)
+        run: CGO_ENABLED=0 go build ./internal/...
+      - name: test internal (CGO_ENABLED=0)
+        run: CGO_ENABLED=0 go test ./internal/...
+      - name: build cmd
+        run: go build ./cmd/...
+
+  # Spec § Build and install: CGO_ENABLED=1 is allowed only in cmd/docscan
+  # and the UI package. A non-UI package that imports gioui.org or uses
+  # cgo fails this job.
+  cgo-boundary:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: non-UI packages must not depend on gioui.org
+        run: |
+          offenders=$(go list ./internal/... | grep -v '/internal/ui$' | xargs go list -deps | grep '^gioui\.org' || true)
+          if [ -n "$offenders" ]; then
+            echo "::error::non-UI packages depend on gioui.org (only internal/ui may import Gio)"
+            echo "$offenders"
+            exit 1
+          fi
+      - name: non-UI packages must not use cgo
+        run: |
+          offenders=$(go list -f '{{if or .CgoFiles .SFiles .CFiles}}{{.ImportPath}}{{end}}' ./internal/... | grep -v '/internal/ui$' || true)
+          if [ -n "$offenders" ]; then
+            echo "::error::non-UI packages use cgo (internal/... must build with CGO_ENABLED=0)"
+            echo "$offenders"
+            exit 1
+          fi
