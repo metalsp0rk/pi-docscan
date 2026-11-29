@@ -1,0 +1,6 @@
+# Local scratch (session context, drafts) — never commit
+.tmp/
+
+# Go build output
+/bin/
+docscan
