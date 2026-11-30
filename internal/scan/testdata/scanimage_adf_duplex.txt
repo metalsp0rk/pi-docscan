@@ -1,0 +1,8 @@
+  Device: 'EPSON' is an ADF scanner
+  ADF Duplex: 'yes'
+  Dual Scan: 'no'
+  Source: 'FEEDER' 'ADF' 'Default' 'Flatbed' 'ADF Duplex' 'ADF Front'
+  Resolution: '75' '100' '150' '200' '300' '600' '1200'
+  Mode: 'Color' 'Gray' 'Lineart'
+  Page Size: 'Letter' 'Legal' 'A4' 'A5' 'LTR' 'LGL'
+  Geometry: low 0.000x0.000mm high 215.900x279.400mm

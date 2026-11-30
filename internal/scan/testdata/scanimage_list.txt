@@ -1,0 +1,5 @@
+device `EPSON' is an ADF scanner
+device 'CANON MF9580' is a flatbed scanner
+device "Canon DeskJET" is a flatbed scanner
+device `EPSON' is an ADF scanner
+garbage line without quotes

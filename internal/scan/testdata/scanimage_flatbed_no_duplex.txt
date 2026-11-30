@@ -1,0 +1,7 @@
+  Device: 'CANON MF9580' is a flatbed scanner
+  Duplex: 'no'
+  Source: 'Default' 'Flatbed'
+  Resolution: '150' '200' '300' '600'
+  Mode: 'Color' 'Gray' 'Gray 8bit' 'Lineart'
+  Page Size: 'Letter' 'Legal' 'A4'
+  Geometry: low 0.000x0.000mm high 279.400x215.900mm

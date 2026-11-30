@@ -1,0 +1,6 @@
+  Device: 'Epson PF-A8' is an ADF scanner
+  ADF Source: 'yes'
+  Source: 'ADF Front' 'ADF Back' 'Default'
+  Resolution: '150' '300' '600'
+  Mode: 'Color' 'Gray'
+  Geometry: low 0.000x0.000mm high 215.900x279.400mm
