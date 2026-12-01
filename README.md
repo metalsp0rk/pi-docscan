@@ -9,8 +9,29 @@ on the device and retries; no rescan.
 
 ## Status
 
-Design phase. The [specification](docs/specification.md) is the v1 contract;
-no application code yet.
+The core is implemented and merged: config loading and startup checks, scanner
+discovery and capture, OCR, deskew/sharpen/PDF assembly, the job queue and
+spool with retry backoff, and all three destination types (paperless-ngx API,
+plain path, SFTP). The 800×480 Gio panel, the appliance service/install
+scripts, and the hardened build matrix are the remaining milestones — see
+the [issue tracker](https://github.com/metalsp0rk/pi-docscan/issues) for
+what is open.
+
+## Running from source
+
+```
+go build -o /tmp/docscan ./cmd/docscan
+/tmp/docscan -config docscan.yaml -fullscreen=false -fonts fonts
+```
+
+- `-config` (or `$DOCSCAN_CONFIG`) picks the YAML; with neither it uses
+  `/etc/docscan/config.yaml`, then `./docscan.yaml` for development.
+- `-fonts` points at the directory holding `LiberationSans-Regular.ttf`;
+  the loader also checks the config file's directory and
+  `/usr/share/docscan/fonts`. A missing panel font is a startup error.
+- `-fullscreen=false` opens an ordinary window on a Wayland or X11 session;
+  the appliance itself runs fullscreen under cage (the default).
+- `SIGTERM`/Ctrl-C closes the window and exits cleanly.
 
 ## Specification
 
@@ -25,7 +46,7 @@ one issue per unit of work, ordered by milestones (M0 — Foundation through
 M4 — Appliance & quality), filtered by area labels. If something needs to be
 done, it is an issue.
 
-## Planned layout
+## Layout
 
 See the spec's [Code shape](docs/specification.md#code-shape) section. In
 short: `cmd/docscan`, `internal/{app,ui,scan,process,ocr,dest,config,jobs,spool}`,

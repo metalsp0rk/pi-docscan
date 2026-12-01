@@ -1,0 +1,198 @@
+package ui
+
+import (
+	"context"
+	"sync"
+	"time"
+
+	gioapp "gioui.org/app"
+	"gioui.org/io/system"
+	"gioui.org/layout"
+	"gioui.org/op"
+	"gioui.org/unit"
+	"gioui.org/widget"
+	"gioui.org/widget/material"
+
+	"github.com/metalsp0rk/pi-docscan/internal/app"
+	"github.com/metalsp0rk/pi-docscan/internal/config"
+)
+
+// App renders the panel: it owns the window, draws app.Snapshot each frame,
+// and turns gestures back into controller calls. All decisions live in the
+// controller; the panel only routes input and paints state (spec § Code
+// shape).
+type App struct {
+	cfg    *config.Config
+	ctrl   *app.Controller
+	runCtx context.Context // alive for the window's lifetime (Run sets it)
+	wake   func()          // invalidate the window (set in Run)
+
+	mu  sync.Mutex
+	win *gioapp.Window // set by Run; Quit may race it
+}
+
+// Options carry launch-time panel choices.
+type Options struct {
+	// FontDir optionally overrides where LoadPanelFont looks first.
+	FontDir string
+	// Fullscreen asks the window manager for the whole display (the
+	// appliance runs under cage, where this is the norm).
+	Fullscreen bool
+}
+
+// New wires the panel to a controller.
+func New(cfg *config.Config, ctrl *app.Controller) *App {
+	return &App{cfg: cfg, ctrl: ctrl}
+}
+
+// Run opens the window and blocks until it closes. The font is a startup
+// requirement: a missing or broken panel font fails here naming the paths
+// searched (spec § Build and install → Fonts). On Linux the event loop runs
+// on any goroutine; main calls app.Main() for the platforms that need the
+// main thread (a no-op here).
+func (a *App) Run(ctx context.Context, opts Options) error {
+	dirs := []string{}
+	if opts.FontDir != "" {
+		dirs = append(dirs, opts.FontDir)
+	}
+	fontData, _, err := LoadPanelFont(dirs...)
+	if err != nil {
+		return err
+	}
+	th, err := buildTheme(fontData)
+	if err != nil {
+		return err
+	}
+	a.runCtx = ctx
+
+	w := new(gioapp.Window)
+	a.mu.Lock()
+	a.win = w
+	a.mu.Unlock()
+	w.Option(gioapp.Title("docscan"))
+	w.Option(gioapp.Size(unit.Dp(a.cfg.Display.Width), unit.Dp(a.cfg.Display.Height)))
+	if opts.Fullscreen {
+		w.Option(gioapp.Fullscreen.Option())
+	}
+
+	st := newPanelState()
+	a.wake = w.Invalidate
+	a.ctrl.SetNotify(w.Invalidate)
+	// If cancellation already happened during startup (before win was
+	// set), the Quit watcher's call was a no-op: close now.
+	if ctx.Err() != nil {
+		a.Quit()
+	}
+
+	// Drive the controller's time-based behavior (Sent auto-return).
+	tickerDone := make(chan struct{})
+	defer close(tickerDone)
+	go a.tick(tickerDone)
+
+	ops := new(op.Ops)
+	for {
+		e := w.Event()
+		switch e := e.(type) {
+		case gioapp.DestroyEvent:
+			return e.Err
+		case gioapp.FrameEvent:
+			ops.Reset()
+			gtx := gioapp.NewContext(ops, e)
+			a.render(th, st, gtx)
+			e.Frame(ops)
+		}
+	}
+}
+
+// Quit asks the window to close, ending Run (the appliance's service
+// manager sends SIGTERM; ctx cancellation must reach the window loop).
+// Safe before the window exists. The Invalidate matters: Perform queues a
+// callback that only runs when the event loop wakes, and an idle panel
+// draws nothing — one forced frame flushes the queued close.
+func (a *App) Quit() {
+	a.mu.Lock()
+	w := a.win
+	a.mu.Unlock()
+	if w != nil {
+		w.Invalidate()
+		w.Perform(system.ActionClose)
+	}
+}
+
+func (a *App) tick(done <-chan struct{}) {
+	t := time.NewTicker(200 * time.Millisecond)
+	defer t.Stop()
+	for {
+		select {
+		case <-done:
+			return
+		case <-t.C:
+			a.ctrl.Tick(time.Now())
+		}
+	}
+}
+
+// render paints exactly one screen from one Snapshot. Screens keep no
+// domain state between frames; the widget-state struct only reuses
+// clickables and caches.
+func (a *App) render(th *material.Theme, st *panelState, gtx layout.Context) {
+	snap := a.ctrl.Snapshot()
+	switch {
+	case snap.SettingsOpen:
+		a.layoutSettings(th, st, gtx, snap)
+	case snap.Screen == app.ScreenWorking:
+		a.layoutWorking(th, st, gtx, snap)
+	case snap.Screen == app.ScreenCheck:
+		a.layoutCheck(th, st, gtx, snap)
+	case snap.Screen == app.ScreenSent:
+		a.layoutSent(th, st, gtx, snap)
+	default:
+		a.layoutReady(th, st, gtx, snap)
+	}
+}
+
+// panelState is the widget state reused across frames.
+type panelState struct {
+	ready    readyState
+	working  workingState
+	check    checkState
+	sent     widget.Clickable
+	settings settingsState
+	thumbs   *thumbCache
+}
+
+func newPanelState() *panelState {
+	return &panelState{thumbs: newThumbCache(24)}
+}
+
+type readyState struct {
+	dest, profile, gear, scan, queue widget.Clickable
+	sides, pages                     chipBar
+	marks                            [3]widget.Clickable
+
+	destPicker, profilePicker pickerState
+	queueSheet                struct {
+		open bool
+		back widget.Clickable
+		list queueListState
+	}
+}
+
+type workingState struct {
+	cancel                    widget.Clickable
+	confirm, alternate, abort widget.Clickable
+}
+
+type checkState struct {
+	add, discard, send widget.Clickable
+	remove             []*widget.Clickable
+	strip              widget.List // horizontal thumbnail scroll
+}
+
+// pickerState is a full-screen single-column choice list (Ready destination
+// and profile pickers: "tap to pick, not a form").
+type pickerState struct {
+	open   bool
+	items  []*widget.Clickable
+	cancel widget.Clickable
+}
