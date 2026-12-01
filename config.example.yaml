@@ -16,7 +16,7 @@ pipeline:                 # defaults; profiles override
 
 profiles:
   - name: Letter
-    page_size: letter     # letter|legal|a4|a5|receipt|auto|photo
+    page_size: letter     # letter|legal|a4|a5|receipt|auto|photo|card
     mode: gray            # color|gray|lineart
     resolution: 300       # 200|300|600
   - name: Receipt
@@ -24,6 +24,10 @@ profiles:
     mode: gray
     resolution: 200
     ocr: "on"
+  - name: Card
+    page_size: card       # business card (85.6 × 54 mm)
+    mode: color
+    resolution: 300
   - name: Photo
     page_size: photo      # photo wants explicit dimensions
     width_mm: 105

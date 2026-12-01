@@ -13,53 +13,17 @@ import (
 	"github.com/metalsp0rk/pi-docscan/internal/scan"
 )
 
-// layoutWorking: progress in pages, Cancel, and the single-prompt
-// confirmations (spec § The panel → Working). A prompt replaces progress
-// with one sentence and one or two confirmations.
+// layoutWorking: since issue #52 the busy state shares the Ready shell —
+// disabled choices, Scan replaced by a red Abort, progress and the work
+// sentence in the bottom strip. Only a prompt takes over the whole
+// screen (spec § The panel → Working: one prompt, one or two
+// confirmations).
 func (a *App) layoutWorking(th *material.Theme, st *panelState, gtx layout.Context, snap app.Snapshot) {
-	wst := &st.working
 	if snap.Prompt != nil {
-		a.layoutPrompt(th, wst, gtx, *snap.Prompt)
+		a.layoutPrompt(th, &st.working, gtx, *snap.Prompt)
 		return
 	}
-
-	line, showCancel := workLine(snap.Busy)
-	pageLine := ""
-	if snap.Busy != app.BusySending && snap.ProgressPages > 0 {
-		pageLine = itoa(snap.ProgressPages) + " pages"
-	}
-
-	layout.UniformInset(pad).Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-		flex := layout.Flex{Axis: layout.Vertical, Spacing: layout.SpaceEvenly}
-		children := []layout.FlexChild{
-			layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-				col := layout.Flex{Axis: layout.Vertical, Alignment: layout.Middle}
-				textChildren := []layout.FlexChild{
-					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						return layout.Center.Layout(gtx, txt(th, sizeTitleSp, T.text, line).Layout)
-					}),
-				}
-				if pageLine != "" {
-					textChildren = append(textChildren, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						return layout.Center.Layout(gtx, txt(th, sizeBodySp, T.faint, pageLine).Layout)
-					}))
-				}
-				d := col.Layout(gtx, textChildren...)
-				return d
-			}),
-		}
-		if showCancel {
-			children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				d, clicked := tapButtonH(th, gtx, &wst.cancel, "Cancel", T.surface, T.text, sizeBodySp, unit.Dp(80))
-				if clicked {
-					a.ctrl.CancelScan()
-				}
-				return d
-			}))
-		}
-		dims := flex.Layout(gtx, children...)
-		return dims
-	})
+	a.layoutShell(th, st, gtx, snap, true)
 }
 
 // workLine maps the busy kind to its panel sentence and says whether Cancel

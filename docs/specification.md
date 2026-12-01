@@ -40,7 +40,7 @@ Use these words in the interface, the config, and the code. Do not invent synony
 | Side | One face of a sheet. |
 | Page | One image in the output PDF. Usually one side. |
 | Stack | The sheets currently in the feeder, or the sheets the person will place one by one. |
-| Profile | A named paper and processing preset. This is how page size is chosen. |
+| Profile | A named paper and processing preset. This is how page size is chosen; the Ready screen presents it as the page sizes of the configured profiles. |
 | Destination | Where the finished PDF is sent. |
 | Job | One press of Scan through a finished PDF that was sent or queued. |
 | Stage | One optional step between capture and send: deskew, sharpen, or OCR. |
@@ -104,28 +104,30 @@ Four screens. Settings is not a fifth mode in the scan path. It is a gear.
 
 ### Ready
 
-This is the screen the device sits on.
+This is the screen the device sits on. (The layout refresh here is issue #52: page size as the first-class knob, destination on its own screen, everything lifted above a docked status strip.)
 
-- Destination name. Tap to pick another saved destination. Not a form.
-- Profile name. This is the page-size choice: Letter, Legal, A4, Receipt, Photo, ID, or whatever the operator defined. Tap to pick another.
+- Page size chips, shown directly: the distinct page sizes of the configured profiles, common sizes first (Letter, A4, Legal, Business card, …). One tap selects the profile carrying that size. There is no separate profile selector here — the profile stays the config unit (it also carries mode and resolution), and Settings is where profiles themselves live.
+- A Destination button naming the current destination, beside Settings. With more than one destination it opens a dedicated destination screen (current highlighted, Back to Ready). With one, it shows the name and does not pretend there is a choice.
 - Sides: `One side` or `Both sides`. Always available. Hardware duplex is an optimization, not a requirement. See Scanner.
 - Pages: `This page` or `Whole stack`.
-- Small status marks for the active profile's stages (deskew, sharpen, text). They show on, off, or unavailable. Tapping them opens that profile. They are not the place the scan is configured from scratch.
 - A queue count, only when at least one job is waiting to send. Tap to retry or discard.
-- One Scan button. It is disabled, with a one-line reason, when no scanner is available.
+- One Scan button. It is disabled, with a one-line reason, when no scanner is available. While a scan runs it is a red **Abort** (see Working); while sending it is an inert `Sending…` — a send cannot be cancelled, so the panel never offers an abort that cannot abort.
+- Docked at the very bottom: a progress bar and a status message box. While busy the bar advances per landed page (the panel speaks in pages, not driver percentages) and the box carries the work sentence ("Scanning… 3 pages", "Sending…"). At rest the box carries the current selection ("Ready: Letter → Share") or the one-line reason/error.
 
-If only one destination or only one profile exists, show the name and do not pretend there is a choice.
+The deskew/sharpen/text stage marks are not on Ready: they only navigated to Settings, and Settings remains where stages are edited.
+
+If only one destination exists, show the name and do not pretend there is a choice.
 
 ### Working
 
-Progress and Cancel. Speak in pages, not in driver percentages, unless the driver gives a trustworthy progress stream. When the device needs a person, replace this screen with a single prompt and a single confirmation:
+Working is the Ready shell while a job runs: the choices render disabled, Scan is the red Abort, and the bottom strip shows the progress bar and the work sentence. When the device needs a person, replace this with a single prompt and a single confirmation:
 
 - Flatbed, both sides: "Turn this sheet over." Then Ready.
 - Flatbed, whole stack: after each sheet, "Add another sheet" or Done.
 - Feeder, both sides, no hardware duplex: "Turn the stack over, keep the same order, and put it back." Then Ready.
 - Feeder empty at the start of Whole stack: "Put the pages in the feeder."
 
-Cancel stops the current `scanimage` process, keeps any pages already accepted, and goes to Check if at least one page exists. Otherwise it returns to Ready and leaves no job.
+Abort (the Scan button while busy) stops the current `scanimage` process, keeps any pages already accepted, and goes to Check if at least one page exists. Otherwise it returns to Ready and leaves no job.
 
 ### Check
 
@@ -238,6 +240,9 @@ A profile names a size. The driver converts the name to millimeters and applies 
 | receipt | 80 wide, length left to the feeder or the bed |
 | auto | Full bed, or the backend's detect option if one exists |
 | photo | 152.4 × 101.6 (6×4 in), unless the profile overrides `width_mm` and `height_mm` |
+| card | 85.6 × 54.0 (business card, CR80/ID-1) |
+
+The Ready chips, the Settings short list, and this table are the same set. A name in one that is not in the others is a bug (the short list once offered `id`, which existed nowhere else).
 
 If the requested size is larger than the reported bed, Scan does not start. The profile row explains why. Do not clip silently.
 
