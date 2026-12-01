@@ -91,7 +91,7 @@ func (a *App) shellChoices(th *material.Theme, pst *readyState, gtx layout.Conte
 		}),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			return a.toggleRow(th, gtx, "Pages", &pst.pages, busy,
-				[]string{"This page", "Whole stack"}, pagesLabel(snap.Pages), func(i int) {
+				[]string{"One page", "Whole stack"}, pagesLabel(snap.Pages), func(i int) {
 					if i == 0 {
 						a.ctrl.SetPages(scan.ThisPage)
 					} else {
@@ -157,7 +157,7 @@ func pagesLabel(p scan.PagesIntent) string {
 	if p == scan.WholeStack {
 		return "Whole stack"
 	}
-	return "This page"
+	return "One page"
 }
 
 // toggleRow is a caption above a two-chip choice.

@@ -109,7 +109,7 @@ This is the screen the device sits on. (The layout refresh here is issue #52: pa
 - Page size chips, shown directly: the distinct page sizes of the configured profiles, common sizes first (Letter, A4, Legal, Business card, …). One tap selects the profile carrying that size. There is no separate profile selector here — the profile stays the config unit (it also carries mode and resolution), and Settings is where profiles themselves live.
 - A Destination button naming the current destination, beside Settings. With more than one destination it opens a dedicated destination screen (current highlighted, Back to Ready). With one, it shows the name and does not pretend there is a choice.
 - Sides: `One side` or `Both sides`. Always available. Hardware duplex is an optimization, not a requirement. See Scanner.
-- Pages: `This page` or `Whole stack`.
+- Pages: `One page` or `Whole stack`.
 - A queue count, only when at least one job is waiting to send. Tap to retry or discard.
 - One Scan button. It is disabled, with a one-line reason, when no scanner is available. While a scan runs it is a red **Abort** (see Working); while sending it is an inert `Sending…` — a send cannot be cancelled, so the panel never offers an abort that cannot abort.
 - Docked at the very bottom: a progress bar and a status message box. While busy the bar advances per landed page (the panel speaks in pages, not driver percentages) and the box carries the work sentence ("Scanning… 3 pages", "Sending…"). At rest the box carries the current selection ("Ready: Letter → Share") or the one-line reason/error.
@@ -216,7 +216,7 @@ Parsing must tolerate backends that spell the same idea differently (`ADF Duplex
 
 | Panel | Device can | Driver does |
 | --- | --- | --- |
-| One side, this page | Flatbed or feeder | One scan of one side. Prefer the flatbed if both exist and the person did not choose Whole stack. |
+| One side, one page | Flatbed or feeder | One scan of one side. Prefer the flatbed if both exist and the person did not choose Whole stack. |
 | One side, whole stack | Feeder | Scan until the feeder is empty, or until `scanimage` exits for that reason. |
 | One side, whole stack | Flatbed only | Prompt for each next sheet until Done. |
 | Both sides | Hardware duplex | One invocation with the duplex source or option. Trust the device's page order. Do not interleave again. |

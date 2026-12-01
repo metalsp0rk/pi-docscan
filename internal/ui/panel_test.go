@@ -316,7 +316,7 @@ func TestReadyChoiceLabelsAreTheSpecWords(t *testing.T) {
 	if sidesLabel(scan.OneSide) != "One side" || sidesLabel(scan.BothSides) != "Both sides" {
 		t.Error("sides labels drifted from the spec")
 	}
-	if pagesLabel(scan.ThisPage) != "This page" || pagesLabel(scan.WholeStack) != "Whole stack" {
+	if pagesLabel(scan.ThisPage) != "One page" || pagesLabel(scan.WholeStack) != "Whole stack" {
 		t.Error("pages labels drifted from the spec")
 	}
 }
