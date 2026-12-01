@@ -115,6 +115,11 @@ type Snapshot struct {
 	Busy   Busy
 	Prompt *Prompt // non-nil only while the capture waits on the person
 
+	// ProgressPages is how many pages have reached the spool while Busy
+	// (Working). The panel speaks in pages, not driver percentages (spec §
+	// The panel → Working); zero simply means nothing has landed yet.
+	ProgressPages int
+
 	CheckPages []CheckPage
 	Skipped    []string // stages that did not run for this job (Check marks)
 
@@ -138,6 +143,7 @@ type JobStore interface {
 	PaperlessTaskID(ctx context.Context, id string) (string, error)
 	MarkRetry(ctx context.Context, id string, now time.Time) (jobs.Job, error)
 	DueJobs(ctx context.Context, now time.Time) ([]jobs.Job, error)
+	QueuedJobs(ctx context.Context) ([]jobs.Job, error)
 	QueueCount(ctx context.Context) (int, error)
 	RecoverStartup(ctx context.Context, now time.Time) (jobs.Recovery, error)
 }
@@ -149,9 +155,25 @@ type Capturer interface {
 
 // Processor runs the post-capture stages (deskew, sharpen, PDF assembly,
 // OCR) and writes {spoolDir}/document.pdf. It returns the names of stages
-// that did not run (spec: a skipped stage never fails the job).
+// that did not run (spec: a skipped stage never fails the job). The request
+// carries the controller's resolved values — profile edits made in Settings
+// this session take effect on the very next send.
 type Processor interface {
-	Process(ctx context.Context, spoolDir string, pages []string, profile string, resolution int) (skipped []string, err error)
+	Process(ctx context.Context, req ProcessRequest) (skipped []string, err error)
+}
+
+// ProcessRequest is everything the pipeline needs, resolved by the
+// controller from the job and the live profile copies.
+type ProcessRequest struct {
+	SpoolDir    string
+	Pages       []string // spool page paths in reading order
+	Profile     string
+	Resolution  int
+	Deskew      bool
+	Sharpen     bool
+	OCR         config.OCRMode // profile/pipeline value; "auto" resolves downstream
+	OCRLanguage string
+	DestType    string // from the job's frozen snapshot (auto-OCR rule)
 }
 
 // Deliverer sends the finished PDF. It returns dest-classified errors:
@@ -214,6 +236,11 @@ type Controller struct {
 	now      func() time.Time
 	queueRun bool       // a queue pass is running
 	queueMu  sync.Mutex // guards queueRun; queue IO never blocks the panel
+
+	// The panel wake hook, separate from c.mu so notify() cannot deadlock
+	// when a caller holds it (SetNotify lands after New, from the UI).
+	notifyMu sync.Mutex
+	notifyFn func()
 }
 
 type activeJob struct {
@@ -247,6 +274,7 @@ func New(cfg *config.Config, deps Deps) (*Controller, error) {
 		return nil, errors.New("app: config has no profiles or destinations")
 	}
 	c := &Controller{cfg: cfg, deps: deps, prof: map[string]*config.Profile{}}
+	c.notifyFn = deps.Notify
 	for i := range cfg.Profiles {
 		p := cfg.Profiles[i]
 		c.prof[p.Name] = &p
@@ -744,7 +772,7 @@ func (c *Controller) runSend(ctx context.Context, aj *activeJob) {
 		c.sendFailed(aj, SentenceAssembleFailed, err)
 		return
 	}
-	skipped, err := c.deps.Processor.Process(ctx, aj.spoolDir, aj.pages, job.Profile, c.resolution(job.Profile))
+	skipped, err := c.deps.Processor.Process(ctx, c.processRequest(job, aj))
 	for _, name := range skipped {
 		c.logf("warning", "stage_skipped: job %s: %s", short(aj.id), name)
 	}
@@ -890,6 +918,20 @@ func (c *Controller) Snapshot() Snapshot {
 	if c.prompt != nil {
 		s.Prompt = &Prompt{Kind: c.prompt.kind, Text: promptText(c.prompt.kind)}
 	}
+	if c.job != nil && (c.busy == BusyScanning || c.busy == BusyAppending) {
+		// Pages already on disk are true progress; the duplex-feeder
+		// staging keeps pages/ empty until the merge and honestly shows 0.
+		if paths, err := spool.ListPages(c.job.spoolDir); err == nil {
+			s.ProgressPages = len(paths)
+		}
+		if c.busy == BusyAppending {
+			s.ProgressPages = len(c.job.pages)
+			if paths, err := spool.ListPages(spool.Root(c.cfg.Spool.Dir,
+				fmt.Sprintf("%s/append-%d", c.job.id, c.job.appendSeq))); err == nil {
+				s.ProgressPages += len(paths)
+			}
+		}
+	}
 	if c.screen == ScreenCheck && c.job != nil {
 		for i, p := range c.job.pages {
 			s.CheckPages = append(s.CheckPages, CheckPage{Number: i + 1, Path: p})
@@ -1001,6 +1043,35 @@ func (c *Controller) resolution(profileName string) int {
 	return 300
 }
 
+// processRequest resolves one job's stage settings from the live profile
+// copies (Settings edits included) and the job's frozen destination
+// snapshot (the auto-OCR rule reads the destination the job was pressed
+// for, not today's selection).
+func (c *Controller) processRequest(job jobs.Job, aj *activeJob) ProcessRequest {
+	c.mu.Lock()
+	p := c.profileByName(job.Profile)
+	if p == nil {
+		p = c.profile()
+	}
+	req := ProcessRequest{
+		SpoolDir:    aj.spoolDir,
+		Pages:       append([]string(nil), aj.pages...),
+		Profile:     job.Profile,
+		Resolution:  c.resolution(job.Profile),
+		Deskew:      c.flagOr(p.Deskew, c.cfg.Pipeline.Deskew),
+		Sharpen:     c.flagOr(p.Sharpen, c.cfg.Pipeline.Sharpen),
+		OCR:         c.modeOr(p.OCR, c.cfg.Pipeline.OCR),
+		OCRLanguage: c.cfg.Pipeline.OCRLanguage,
+	}
+	c.mu.Unlock()
+	if sd, err := config.ParseDestinationSnapshot(job.DestinationSnapshot); err == nil {
+		req.DestType = string(sd.Type)
+	} else {
+		c.logf("warning", "snapshot parse job %s: %v", short(job.ID), err)
+	}
+	return req
+}
+
 // ocrAvailable resolves the nil-means-available convention.
 func (c *Controller) ocrAvailable() bool {
 	return c.deps.OCRAvailable == nil || c.deps.OCRAvailable()
@@ -1046,9 +1117,22 @@ func (c *Controller) logf(level, format string, args ...any) {
 }
 
 func (c *Controller) notify() {
-	if c.deps.Notify != nil {
-		c.deps.Notify()
+	c.notifyMu.Lock()
+	fn := c.notifyFn
+	c.notifyMu.Unlock()
+	if fn != nil {
+		fn()
 	}
+}
+
+// SetNotify installs (or replaces) the wake function the panel registers
+// once its window exists. It is called after every state change, from any
+// goroutine; the previous function is dropped. The wake hook lives behind
+// its own mutex so notify() is safe to call while holding c.mu.
+func (c *Controller) SetNotify(fn func()) {
+	c.notifyMu.Lock()
+	c.notifyFn = fn
+	c.notifyMu.Unlock()
 }
 
 func contains(list []string, s string) bool {

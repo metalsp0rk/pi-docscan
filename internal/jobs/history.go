@@ -148,3 +148,15 @@ func (s *Store) QueueCount(ctx context.Context) (int, error) {
 	}
 	return count, nil
 }
+
+// QueuedJobs lists every queued job, oldest first, regardless of backoff:
+// the queue list the person reads (spec § The panel → Ready: tap the queue
+// count to retry or discard). Delivery decisions use DueJobs, not this.
+func (s *Store) QueuedJobs(ctx context.Context) ([]Job, error) {
+	rows, err := s.db.QueryContext(contextOf(ctx), `SELECT `+columnList+` FROM jobs
+		WHERE state = ? ORDER BY created_at ASC`, string(Queued))
+	if err != nil {
+		return nil, fmt.Errorf("jobs: queued jobs: %w", err)
+	}
+	return scanJobs(rows)
+}

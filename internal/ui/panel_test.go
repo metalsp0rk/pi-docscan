@@ -1,0 +1,645 @@
+package ui
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"image"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"gioui.org/io/input"
+	"gioui.org/layout"
+	"gioui.org/op"
+	"gioui.org/unit"
+	"gioui.org/widget"
+	"gioui.org/widget/material"
+
+	"github.com/metalsp0rk/pi-docscan/internal/app"
+	"github.com/metalsp0rk/pi-docscan/internal/config"
+	"github.com/metalsp0rk/pi-docscan/internal/dest"
+	"github.com/metalsp0rk/pi-docscan/internal/jobs"
+	"github.com/metalsp0rk/pi-docscan/internal/scan"
+	"github.com/metalsp0rk/pi-docscan/internal/spool"
+)
+
+// Panel tests: the pure helpers are table-tested, and every screen is laid
+// out headlessly (no window, no GPU, zero-value input router) through a
+// real controller — so a render panic or a dead layout fails CI the same
+// way a wrong sentence does. Clicks use widget.Clickable.Click(), the
+// programmatic path Gio itself uses for headless widget tests.
+
+// --- harness ----------------------------------------------------------------
+
+type harness struct {
+	t    *testing.T
+	cfg  *config.Config
+	ctrl *app.Controller
+	a    *App
+	st   *panelState
+
+	db        *jobs.Store
+	deliverer *scriptedDeliverer
+	frame     *op.Ops
+}
+
+func newHarness(t *testing.T) *harness {
+	t.Helper()
+	return newHarnessCapture(t, func(root, jobID string) app.Capturer {
+		return &scriptedCapture{root: root}
+	})
+}
+
+func newHarnessCapture(t *testing.T, captureFor func(root, jobID string) app.Capturer) *harness {
+	t.Helper()
+	dir := t.TempDir()
+	spoolDir := filepath.Join(dir, "spool")
+	if err := os.MkdirAll(spoolDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	dbPath := filepath.Join(dir, "state.db")
+	cfgPath := filepath.Join(dir, "config.yaml")
+	yaml := fmt.Sprintf(`
+scanner:
+  device: auto
+  timeout: 5s
+pipeline:
+  deskew: true
+  sharpen: false
+  ocr: auto
+profiles:
+  - name: Letter
+    page_size: letter
+    mode: gray
+    resolution: 300
+  - name: Receipt
+    page_size: receipt
+    mode: gray
+    resolution: 200
+destinations:
+  - name: Share
+    type: path
+    path: %s/scans/{date}/{name}
+spool:
+  dir: %s
+ui:
+  default_profile: Letter
+  default_destination: Share
+  return_home_after: 1h
+state:
+  db: %s
+`, spoolDir, spoolDir, dbPath)
+	if err := os.WriteFile(cfgPath, []byte(yaml), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := config.Load(cfgPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	store, err := jobs.Open(dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { store.Close() })
+
+	del := &scriptedDeliverer{}
+	ctrl, err := app.New(cfg, app.Deps{
+		Store:      store,
+		CaptureFor: captureFor,
+		Processor:  scriptedProcessor{},
+		Deliverer:  del,
+		Discover: func(ctx context.Context) app.ScannerInfo {
+			return app.ScannerInfo{Available: true, Name: "Test Scanner"}
+		},
+		Now: time.Now,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctrl.SetScanner(app.ScannerInfo{Available: true, Name: "Test Scanner"})
+	a := New(cfg, ctrl)
+	a.runCtx = context.Background()
+	return &harness{t: t, cfg: cfg, ctrl: ctrl, a: a, st: newPanelState(), db: store, deliverer: del, frame: new(op.Ops)}
+}
+
+// scriptedCapture spools two placeholder pages. Contents never matter:
+// the panel thumbnail is nil-safe on undecodable data.
+type scriptedCapture struct{ root string }
+
+func (c *scriptedCapture) Scan(ctx context.Context, req scan.ScanRequest, prompt scan.PromptHandler) (*scan.Result, error) {
+	root := spool.Root(c.root, req.JobID)
+	res := &scan.Result{}
+	for i := 1; i <= 2; i++ {
+		if err := spool.WritePage(root, i, []byte("not a real png")); err != nil {
+			return nil, err
+		}
+		res.Pages = append(res.Pages, filepath.Join(root, "pages", fmt.Sprintf("%03d.png", i)))
+	}
+	return res, nil
+}
+
+// promptCapture writes one page, asks the panel what to do, and writes a
+// second page only when the panel confirms.
+type promptCapture struct{ root string }
+
+func (c *promptCapture) Scan(ctx context.Context, req scan.ScanRequest, prompt scan.PromptHandler) (*scan.Result, error) {
+	root := spool.Root(c.root, req.JobID)
+	res := &scan.Result{}
+	page := func(n int) error {
+		if err := spool.WritePage(root, n, []byte("not a real png")); err != nil {
+			return err
+		}
+		res.Pages = append(res.Pages, filepath.Join(root, "pages", fmt.Sprintf("%03d.png", n)))
+		return nil
+	}
+	if err := page(1); err != nil {
+		return nil, err
+	}
+	act, err := prompt(ctx, scan.PromptFlatbedAddAnother)
+	if err != nil {
+		return nil, err
+	}
+	if act == scan.Proceed {
+		if err := page(2); err != nil {
+			return nil, err
+		}
+	}
+	return res, nil
+}
+
+type scriptedProcessor struct{}
+
+func (scriptedProcessor) Process(ctx context.Context, req app.ProcessRequest) ([]string, error) {
+	return nil, spool.WritePDF(req.SpoolDir, strings.NewReader("fake pdf"))
+}
+
+type scriptedDeliverer struct {
+	mu   sync.Mutex
+	err  error
+	sent int
+}
+
+func (d *scriptedDeliverer) Send(ctx context.Context, job jobs.Job, pdfPath string, saveTaskID func(string)) error {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.err != nil {
+		return d.err
+	}
+	d.sent++
+	return nil
+}
+
+func (d *scriptedDeliverer) setErr(err error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.err = err
+}
+
+func (d *scriptedDeliverer) sentCount() int {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.sent
+}
+
+// frameCtx lays out one headless 800×480 frame at 1 px/dp: the reference
+// panel (spec § The panel). The zero-value input router delivers no events,
+// exactly as documented for layout.Context.
+func frameCtx(ops *op.Ops) layout.Context {
+	var r input.Router
+	return layout.Context{
+		Ops:         ops,
+		Source:      r.Source(),
+		Metric:      unit.Metric{PxPerDp: 1, PxPerSp: 1},
+		Constraints: layout.Exact(image.Pt(800, 480)),
+		Now:         time.Now(),
+	}
+}
+
+// render lays out the current snapshot exactly as the window loop would.
+// The theme embeds the shipped face and shapes with no system fonts, so a
+// panic here means the panel reached outside its font.
+func (h *harness) render() {
+	h.frame.Reset()
+	h.a.render(testTheme(h.t), h.st, frameCtx(h.frame))
+}
+
+// waitFor polls a snapshot predicate (the controller drives goroutines),
+// rendering every round so intermediate screens are exercised too.
+func (h *harness) waitFor(what string, cond func(app.Snapshot) bool) app.Snapshot {
+	h.t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		s := h.ctrl.Snapshot()
+		if cond(s) {
+			return s
+		}
+		if time.Now().After(deadline) {
+			h.t.Fatalf("timeout waiting for %s (screen=%d busy=%d settings=%v)", what, s.Screen, s.Busy, s.SettingsOpen)
+		}
+		h.render()
+		time.Sleep(2 * time.Millisecond)
+	}
+}
+
+func testTheme(t *testing.T) *material.Theme {
+	t.Helper()
+	th, err := buildTheme(mustRepoFont(t))
+	if err != nil {
+		t.Fatalf("theme: %v", err)
+	}
+	return th
+}
+
+func mustRepoFont(t *testing.T) []byte {
+	t.Helper()
+	data, err := os.ReadFile(filepath.Join("..", "..", "fonts", FontFileName))
+	if err != nil {
+		t.Fatalf("repo font: %v", err)
+	}
+	return data
+}
+
+// --- pure helpers -----------------------------------------------------------
+
+func TestWorkLineTable(t *testing.T) {
+	tests := []struct {
+		busy       app.Busy
+		wantLine   string
+		wantCancel bool
+	}{
+		{app.BusyScanning, "Scanning…", true},
+		{app.BusyAppending, "Scanning one more sheet…", true},
+		{app.BusySending, "Sending…", false},
+		{app.BusyNone, "Scanning…", true},
+	}
+	for _, tc := range tests {
+		line, cancel := workLine(tc.busy)
+		if line != tc.wantLine || cancel != tc.wantCancel {
+			t.Errorf("workLine(%v) = %q/%v, want %q/%v", tc.busy, line, cancel, tc.wantLine, tc.wantCancel)
+		}
+	}
+}
+
+func TestPromptButtonsTable(t *testing.T) {
+	tests := []struct {
+		kind       scan.PromptKind
+		wantLabel  string
+		wantSecond bool
+	}{
+		{scan.PromptFeederEmpty, "Start scanning", false},
+		{scan.PromptFlatbedFlip, "Done", false},
+		{scan.PromptFlatbedAddAnother, "Add another sheet", true},
+		{scan.PromptFeederTurnOverStack, "Done", false},
+	}
+	for _, tc := range tests {
+		label, second := promptButtons(tc.kind)
+		if label != tc.wantLabel || second != tc.wantSecond {
+			t.Errorf("promptButtons(%v) = %q/%v, want %q/%v", tc.kind, label, second, tc.wantLabel, tc.wantSecond)
+		}
+	}
+}
+
+func TestPromptActions(t *testing.T) {
+	if got := promptAction(scan.PromptFlatbedFlip, false); got != scan.Proceed {
+		t.Errorf("primary = %v, want Proceed", got)
+	}
+	if got := promptAction(scan.PromptFlatbedAddAnother, true); got != scan.Done {
+		t.Errorf("alternate = %v, want Done", got)
+	}
+}
+
+func TestReadyChoiceLabelsAreTheSpecWords(t *testing.T) {
+	if sidesLabel(scan.OneSide) != "One side" || sidesLabel(scan.BothSides) != "Both sides" {
+		t.Error("sides labels drifted from the spec")
+	}
+	if pagesLabel(scan.ThisPage) != "This page" || pagesLabel(scan.WholeStack) != "Whole stack" {
+		t.Error("pages labels drifted from the spec")
+	}
+}
+
+func TestQueueRowLabel(t *testing.T) {
+	r := app.QueueRow{Profile: "Letter", Destination: "Share", Pages: 3, DueNow: true}
+	if got := queueRowLabel(r); got != "Letter → Share · 3p · due" {
+		t.Errorf("due row = %q", got)
+	}
+	r.DueNow, r.WaitingFor = false, 90*time.Second
+	if got := queueRowLabel(r); !strings.HasSuffix(got, "in 1m") {
+		t.Errorf("waiting row = %q", got)
+	}
+}
+
+func TestShortDur(t *testing.T) {
+	for d, want := range map[time.Duration]string{
+		45 * time.Second: "45s",
+		5 * time.Minute:  "5m",
+		3 * time.Hour:    "3h",
+	} {
+		if got := shortDur(d); got != want {
+			t.Errorf("shortDur(%v) = %q, want %q", d, got, want)
+		}
+	}
+}
+
+func TestStateText(t *testing.T) {
+	for _, tc := range []struct {
+		in   app.TriState
+		want string
+	}{{app.StageOn, "on"}, {app.StageOff, "off"}, {app.StageUnavailable, "unavailable"}} {
+		if s, _ := stateText(tc.in); s != tc.want {
+			t.Errorf("stateText(%v) = %q, want %q", tc.in, s, tc.want)
+		}
+	}
+}
+
+// TestTapButtonRespectsTouchMinimum: the shared control enforces 64×64
+// (spec § The panel), whatever the label fits in.
+func TestTapButtonRespectsTouchMinimum(t *testing.T) {
+	th := testTheme(t)
+	gtx := frameCtx(new(op.Ops))
+	gtx.Constraints = layout.Exact(image.Pt(20, 20)) // hostile: smaller than the target
+	var b widget.Clickable
+	dims, _ := tapButton(th, gtx, &b, "x", T.primary, T.onPrimary, sizeBodySp)
+	if dims.Size.X < 64 || dims.Size.Y < 64 {
+		t.Fatalf("tapButton laid out %v, want at least 64×64", dims.Size)
+	}
+}
+
+func TestThemeUsesShippedFontOnly(t *testing.T) {
+	th := testTheme(t)
+	if th.Face == "" {
+		t.Fatal("theme must select the shipped face")
+	}
+	if th.FingerSize != minTouchDp {
+		t.Errorf("FingerSize = %v, want %v", th.FingerSize, minTouchDp)
+	}
+	// The palette mirrors the one token set: no screen may hardcode colors.
+	if th.Bg != T.bg || th.Fg != T.text || th.ContrastBg != T.primary || th.ContrastFg != T.onPrimary {
+		t.Error("material palette drifted from the token set")
+	}
+}
+
+// --- headless screen renders --------------------------------------------------
+
+// TestAllScreensRenderHeadless walks the whole scan path and renders every
+// screen plus overlays: any panic or infinite layout fails here.
+func TestAllScreensRenderHeadless(t *testing.T) {
+	h := newHarness(t)
+	h.waitFor("Ready", func(s app.Snapshot) bool { return s.Screen == app.ScreenReady })
+
+	// Ready overlays: pickers and the queue sheet.
+	h.st.ready.profilePicker.open = true
+	h.render()
+	h.st.ready.profilePicker.open = false
+	h.st.ready.destPicker.open = true
+	h.render()
+	h.st.ready.destPicker.open = false
+	h.st.ready.queueSheet.open = true
+	h.render()
+	h.st.ready.queueSheet.open = false
+
+	// Settings.
+	h.ctrl.OpenSettings()
+	h.render()
+	h.ctrl.CloseSettings()
+
+	// Scan → Working → Check → Working (sending) → Sent → Ready.
+	if err := h.ctrl.PressScan(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	h.waitFor("Check", func(s app.Snapshot) bool { return s.Screen == app.ScreenCheck })
+	if err := h.ctrl.Send(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	h.render()
+	h.waitFor("Sent", func(s app.Snapshot) bool { return s.Screen == app.ScreenSent })
+	h.render()
+	h.ctrl.AckSent()
+	h.waitFor("Ready", func(s app.Snapshot) bool { return s.Screen == app.ScreenReady })
+}
+
+func TestDisabledScanRendersReason(t *testing.T) {
+	h := newHarness(t)
+	h.ctrl.SetScanner(app.ScannerInfo{Available: false, Reason: app.SentenceNoScanner})
+	h.render()
+	snap := h.ctrl.Snapshot()
+	if snap.ScanEnabled || snap.ScanReason != app.SentenceNoScanner {
+		t.Fatalf("scan state: %v %q", snap.ScanEnabled, snap.ScanReason)
+	}
+}
+
+// TestScanFlowViaClicks drives the flow through the real widgets: the
+// Scan chip, the Check chips, Send, the Sent tap.
+func TestScanFlowViaClicks(t *testing.T) {
+	h := newHarness(t)
+	h.waitFor("Ready", func(s app.Snapshot) bool { return s.Screen == app.ScreenReady })
+
+	// Ready choices: switch to Both sides through the chip row.
+	h.render() // lays out the chips
+	h.st.ready.sides.clicks[1].Click()
+	h.waitFor("sides", func(s app.Snapshot) bool { return s.Sides == scan.BothSides })
+
+	// Press Scan through the button.
+	h.st.ready.scan.Click()
+	h.waitFor("Check", func(s app.Snapshot) bool { return s.Screen == app.ScreenCheck })
+	s := h.ctrl.Snapshot()
+	if len(s.CheckPages) != 2 {
+		t.Fatalf("Check pages = %d, want 2", len(s.CheckPages))
+	}
+
+	// Remove one page through its × button.
+	h.render() // lays out the remove buttons
+	h.st.check.remove[0].Click()
+	h.waitFor("removed", func(s app.Snapshot) bool { return len(s.CheckPages) == 1 })
+
+	// Send → Sent, then tap to go home.
+	h.render()
+	h.st.check.send.Click()
+	s = h.waitFor("Sent", func(s app.Snapshot) bool { return s.Screen == app.ScreenSent })
+	if s.SentSticky {
+		t.Error("successful send must not be sticky")
+	}
+	if got := h.deliverer.sentCount(); got != 1 {
+		t.Fatalf("deliverer calls = %d, want 1", got)
+	}
+	h.render()
+	h.st.sent.Click()
+	h.waitFor("Ready", func(s app.Snapshot) bool { return s.Screen == app.ScreenReady })
+}
+
+// TestProfileSwitchViaPicker: one tap on the Profile row opens the full
+// picker; one tap on a name selects it (spec § Ready).
+func TestProfileSwitchViaPicker(t *testing.T) {
+	h := newHarness(t)
+	h.waitFor("Ready", func(s app.Snapshot) bool { return s.Screen == app.ScreenReady })
+	h.render()
+	h.st.ready.profile.Click()
+	h.render() // this frame consumes the tap and opens the picker
+	if !h.st.ready.profilePicker.open {
+		t.Fatal("profile row tap must open the picker")
+	}
+	h.render() // the picker rows lay out
+	h.st.ready.profilePicker.items[1].Click()
+	h.waitFor("profile", func(s app.Snapshot) bool { return s.Profile == "Receipt" })
+	if h.st.ready.profilePicker.open {
+		t.Error("picker must close after a choice")
+	}
+}
+
+// TestPromptFlowThroughPanel: the capture pauses on a prompt; the panel's
+// confirm button resolves it and the scan continues.
+func TestPromptFlowThroughPanel(t *testing.T) {
+	h := newHarnessCapture(t, func(root, jobID string) app.Capturer {
+		return &promptCapture{root: root}
+	})
+	h.waitFor("Ready", func(s app.Snapshot) bool { return s.Screen == app.ScreenReady })
+	if err := h.ctrl.PressScan(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	h.waitFor("prompt", func(s app.Snapshot) bool { return s.Prompt != nil })
+	h.render() // the prompt buttons exist only in this state
+	h.st.working.confirm.Click()
+	s := h.waitFor("Check", func(s app.Snapshot) bool { return s.Screen == app.ScreenCheck })
+	if len(s.CheckPages) != 2 {
+		t.Fatalf("Proceed must add the second sheet: %d pages", len(s.CheckPages))
+	}
+}
+
+func TestTerminalFailureShowsStickySent(t *testing.T) {
+	h := newHarness(t)
+	h.deliverer.setErr(dest.NewTerminalError("nope", errors.New("rejected")))
+	h.waitFor("Ready", func(s app.Snapshot) bool { return s.Screen == app.ScreenReady })
+	if err := h.ctrl.PressScan(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	h.waitFor("Check", func(s app.Snapshot) bool { return s.Screen == app.ScreenCheck })
+	if err := h.ctrl.Send(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	s := h.waitFor("Sent", func(s app.Snapshot) bool { return s.Screen == app.ScreenSent })
+	h.render()
+	if !s.SentSticky {
+		t.Fatal("terminal failure must be sticky")
+	}
+	if s.SentLine == "" {
+		t.Error("failure screen needs a sentence")
+	}
+	// The whole surface is the tap target (spec § Sent).
+	h.st.sent.Click()
+	h.waitFor("Ready", func(s app.Snapshot) bool { return s.Screen == app.ScreenReady })
+}
+
+func TestSettingsRendersAndRescans(t *testing.T) {
+	h := newHarness(t)
+	h.waitFor("Ready", func(s app.Snapshot) bool { return s.Screen == app.ScreenReady })
+	h.render()
+	h.st.ready.gear.Click()
+	h.waitFor("settings", func(s app.Snapshot) bool { return s.SettingsOpen })
+	// The scanner card is the first list item, so it lays out: press Rescan.
+	h.render()
+	h.st.settings.rescan.Click()
+	h.waitFor("rescan settled", func(s app.Snapshot) bool { return s.Scanner.Available })
+	h.render()
+	h.st.settings.back.Click()
+	h.waitFor("home", func(s app.Snapshot) bool { return !s.SettingsOpen })
+}
+
+// TestQueueViewsRenderWithRows renders the Ready badge, the queue sheet,
+// and the Settings section with a real waiting row.
+func TestQueueViewsRenderWithRows(t *testing.T) {
+	h := newHarness(t)
+	seedQueuedJob(t, h)
+	h.ctrl.ProcessQueue(context.Background(), time.Now()) // refreshes QueueCount
+
+	h.waitFor("badge", func(s app.Snapshot) bool { return s.QueueCount > 0 })
+	// The badge opens the sheet.
+	h.render()
+	h.st.ready.queue.Click()
+	h.render() // consumes the tap
+	h.render() // lays out the sheet rows
+	if !h.st.ready.queueSheet.open {
+		t.Fatal("badge tap must open the queue sheet")
+	}
+	// Settings queue section as well (sheet closed: it is a Ready overlay).
+	h.st.ready.queueSheet.open = false
+	h.ctrl.OpenSettings()
+	h.render()
+	h.ctrl.CloseSettings()
+
+	// Discard removes the row through the real button.
+	h.st.ready.queueSheet.open = true
+	h.render()
+	h.st.ready.queueSheet.list.cells[0].discard.Click()
+	h.render() // this frame consumes the tap
+	waitStoreEmpty(t, h)
+}
+
+// TestQueueRetryKeepsRow: Retry forces an immediate redelivery attempt;
+// with the scripted deliverer it succeeds and the row leaves the queue.
+func TestQueueRetrySendsTheJob(t *testing.T) {
+	h := newHarness(t)
+	seedQueuedJob(t, h)
+	h.ctrl.ProcessQueue(context.Background(), time.Now())
+	h.waitFor("badge", func(s app.Snapshot) bool { return s.QueueCount > 0 })
+	h.render()
+	h.st.ready.queue.Click()
+	h.render() // consumes the tap
+	h.render() // lays out the sheet rows
+	h.st.ready.queueSheet.list.cells[0].retry.Click()
+	h.render()
+	deadline := time.Now().Add(5 * time.Second)
+	for h.deliverer.sentCount() == 0 {
+		if time.Now().After(deadline) {
+			t.Fatal("Retry did not reach the deliverer")
+		}
+		h.render()
+		time.Sleep(2 * time.Millisecond)
+	}
+	waitStoreEmpty(t, h)
+}
+
+// seedQueuedJob walks a fresh job into the queued-with-backoff state in
+// the same SQLite file the controller reads.
+func seedQueuedJob(t *testing.T, h *harness) {
+	t.Helper()
+	snap, err := h.cfg.Destinations[0].Snapshot()
+	if err != nil {
+		t.Fatal(err)
+	}
+	j, err := h.db.CreateJob(context.Background(), jobs.Spec{
+		Profile: "Letter", DestinationName: "Share", DestinationSnapshot: snap,
+		PageCount: 2, CreatedAt: time.Now(),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, st := range []jobs.State{jobs.Processing, jobs.Ready, jobs.Uploading} {
+		if _, err := h.db.SetState(context.Background(), j.ID, st); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := h.db.MarkRetry(context.Background(), j.ID, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func waitStoreEmpty(t *testing.T, h *harness) {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		rows, err := h.db.QueuedJobs(context.Background())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(rows) == 0 {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("queue rows still present")
+		}
+		time.Sleep(2 * time.Millisecond)
+	}
+}

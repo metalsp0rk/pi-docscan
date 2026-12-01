@@ -1,0 +1,202 @@
+package ui
+
+import (
+	"image"
+	"image/color"
+	"strconv"
+
+	"gioui.org/layout"
+	"gioui.org/op"
+	"gioui.org/op/clip"
+	"gioui.org/op/paint"
+	"gioui.org/unit"
+	"gioui.org/widget"
+	"gioui.org/widget/material"
+
+	apppkg "github.com/metalsp0rk/pi-docscan/internal/app"
+)
+
+// Shared panel controls. Every tappable helper enforces the 64×64 minimum
+// touch target (spec § The panel); Scan and Send carry larger sizes at
+// their call sites.
+
+// txt builds a label style in the theme's face at the given size and color.
+func txt(th *material.Theme, size unit.Sp, col color.NRGBA, s string) material.LabelStyle {
+	l := material.Body1(th, s)
+	l.TextSize = size
+	l.Color = col
+	l.Font.Typeface = th.Face
+	return l
+}
+
+// itoa keeps strconv use terse in labels.
+func itoa(v int) string { return strconv.Itoa(v) }
+
+// paintBehind lays out content, then paints a rounded rectangle of col
+// exactly behind the content's final size, then replays the content on top.
+// Backgrounds therefore match the laid-out card, not a guessed constraint.
+func paintBehind(gtx layout.Context, col color.NRGBA, radius int, w layout.Widget) layout.Dimensions {
+	macro := op.Record(gtx.Ops)
+	dims := w(gtx)
+	call := macro.Stop()
+	size := dims.Size
+	if gtx.Constraints.Min.X > size.X {
+		size.X = gtx.Constraints.Min.X
+	}
+	if gtx.Constraints.Min.Y > size.Y {
+		size.Y = gtx.Constraints.Min.Y
+	}
+	defer clip.RRect{
+		Rect: image.Rectangle{Max: size},
+		NW:   radius, NE: radius, SW: radius, SE: radius,
+	}.Push(gtx.Ops).Pop()
+	paint.ColorOp{Color: col}.Add(gtx.Ops)
+	call.Add(gtx.Ops)
+	if dims.Size.X < size.X {
+		dims.Size.X = size.X
+	}
+	if dims.Size.Y < size.Y {
+		dims.Size.Y = size.Y
+	}
+	return dims
+}
+
+// tapButton draws a filled, rounded button with centered text and reports
+// the click exactly once per frame; callers must not read the Clickable
+// themselves.
+func tapButton(th *material.Theme, gtx layout.Context, b *widget.Clickable, s string, bg, fg color.NRGBA, textSize unit.Sp) (layout.Dimensions, bool) {
+	return tapButtonH(th, gtx, b, s, bg, fg, textSize, minTouchDp)
+}
+
+// tapButtonH is tapButton with a minimum height (Scan, Send, prompts).
+func tapButtonH(th *material.Theme, gtx layout.Context, b *widget.Clickable, s string, bg, fg color.NRGBA, textSize unit.Sp, minH unit.Dp) (layout.Dimensions, bool) {
+	clicked := b.Clicked(gtx)
+	dims := b.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+		r := gtx.Dp(unit.Dp(10))
+		return paintBehind(gtx, bg, r, func(gtx layout.Context) layout.Dimensions {
+			inner := minSize(gtx, minTouchDp)
+			if gtx.Dp(minH) > inner.Constraints.Min.Y {
+				inner.Constraints.Min.Y = clamp(gtx.Dp(minH), inner.Constraints.Max.Y)
+			}
+			return layout.Center.Layout(inner, txt(th, textSize, fg, s).Layout)
+		})
+	})
+	return dims, clicked
+}
+
+// tapRow is a full-width quiet surface row (list items, settings rows).
+func tapRow(gtx layout.Context, b *widget.Clickable, content layout.Widget) (layout.Dimensions, bool) {
+	clicked := b.Clicked(gtx)
+	dims := b.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+		return paintBehind(gtx, T.surface, gtx.Dp(unit.Dp(8)), func(gtx layout.Context) layout.Dimensions {
+			inner := minHeight(gtx, minTouchDp)
+			return layout.UniformInset(unit.Dp(12)).Layout(inner, content)
+		})
+	})
+	return dims, clicked
+}
+
+// inert renders a disabled control: right size, greyed, events drained so
+// the tap cannot leak under it (spec § Ready: Scan disabled with a
+// one-line reason).
+func inert(th *material.Theme, gtx layout.Context, b *widget.Clickable, s string, textSize unit.Sp) layout.Dimensions {
+	b.Clicked(gtx)
+	dims := b.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+		return paintBehind(gtx, T.surface, gtx.Dp(unit.Dp(10)), func(gtx layout.Context) layout.Dimensions {
+			inner := minSize(gtx, minTouchDp)
+			return layout.Center.Layout(inner, txt(th, textSize, T.faint, s).Layout)
+		})
+	})
+	return dims
+}
+
+// panelBlock paints a rounded surface area behind content (no interaction):
+// cards on Settings and the prompt.
+func panelBlock(gtx layout.Context, col color.NRGBA, w layout.Widget) layout.Dimensions {
+	return paintBehind(gtx, col, gtx.Dp(unit.Dp(12)), func(gtx layout.Context) layout.Dimensions {
+		return layout.UniformInset(unit.Dp(14)).Layout(gtx, w)
+	})
+}
+
+// fullTap lays b over the whole remaining area with content centered on
+// top; one click surface, one render pass (the Sent screen).
+func fullTap(gtx layout.Context, b *widget.Clickable, content layout.Widget) (layout.Dimensions, bool) {
+	clicked := b.Clicked(gtx)
+	dims := b.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+		gtx.Constraints.Min = gtx.Constraints.Max
+		return layout.Center.Layout(gtx, content)
+	})
+	return dims, clicked
+}
+
+// minSize forces the constraints' minimum to at least d dp on both axes.
+// It never shrinks the target below d: the 64×64 floor is the spec, and a
+// parent too small to hold it clips rather than shrinking the control.
+func minSize(gtx layout.Context, d unit.Dp) layout.Context {
+	want := gtx.Dp(d)
+	if want > gtx.Constraints.Min.X {
+		gtx.Constraints.Min.X = want
+	}
+	if want > gtx.Constraints.Min.Y {
+		gtx.Constraints.Min.Y = want
+	}
+	return gtx
+}
+
+// minHeight forces only the vertical minimum.
+func minHeight(gtx layout.Context, d unit.Dp) layout.Context {
+	if want := gtx.Dp(d); want > gtx.Constraints.Min.Y {
+		gtx.Constraints.Min.Y = want
+	}
+	return gtx
+}
+
+func clamp(v, max int) int {
+	if max > 0 && v > max {
+		return max
+	}
+	return v
+}
+
+// chipBar is the horizontal short-list selector (Sides, Pages, page size,
+// mode, resolution). The current value wears the primary color; layout
+// reports the index tapped this frame, or -1.
+type chipBar struct {
+	clicks []*widget.Clickable
+}
+
+func (cb *chipBar) layout(th *material.Theme, gtx layout.Context, opts []string, current string) (layout.Dimensions, int) {
+	for len(cb.clicks) < len(opts) {
+		cb.clicks = append(cb.clicks, new(widget.Clickable))
+	}
+	chosen := -1
+	children := make([]layout.FlexChild, 0, len(opts))
+	for i := range opts {
+		i, o := i, opts[i]
+		children = append(children, layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+			bg, fg := T.surface, T.text
+			if o == current {
+				bg, fg = T.primary, T.onPrimary
+			}
+			d, clicked := tapButton(th, gtx, cb.clicks[i], o, bg, fg, sizeBodySp)
+			if clicked {
+				chosen = i
+			}
+			return d
+		}))
+	}
+	dims := layout.Flex{Axis: layout.Horizontal, Spacing: layout.SpaceEvenly}.Layout(gtx, children...)
+	return dims, chosen
+}
+
+// stateText renders a tri-state stage mark for labels.
+func stateText(t apppkg.TriState) (string, color.NRGBA) {
+	switch t {
+	case apppkg.StageOn:
+		return "on", T.ok
+	case apppkg.StageUnavailable:
+		return "unavailable", T.faint
+	default:
+		return "off", T.faint
+	}
+}

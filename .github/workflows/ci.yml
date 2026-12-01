@@ -24,14 +24,31 @@ jobs:
             echo "$unformatted"
             exit 1
           fi
-      - name: vet (CGO_ENABLED=0)
-        run: CGO_ENABLED=0 go vet ./internal/...
-      - name: build internal (CGO_ENABLED=0)
-        run: CGO_ENABLED=0 go build ./internal/...
-      - name: test internal (CGO_ENABLED=0)
-        run: CGO_ENABLED=0 go test ./internal/...
-      - name: build cmd
-        run: go build ./cmd/...
+
+      # Spec § Build and install: CGO_ENABLED=1 is allowed only in the UI
+      # package and cmd/docscan. The cgo-free core is vetted, built, and
+      # tested with CGO disabled; the panel and the binary get their own
+      # step with the platform dependencies installed.
+      - name: cgo-free core (CGO_ENABLED=0)
+        run: |
+          pkgs=$(go list ./internal/... | grep -v '/internal/ui$')
+          CGO_ENABLED=0 go vet $pkgs
+          CGO_ENABLED=0 go build $pkgs
+          CGO_ENABLED=0 go test $pkgs
+
+      # Gio's documented Ubuntu dependencies (gioui.org/doc/install/linux).
+      - name: cgo dependencies for the panel
+        run: |
+          sudo apt-get update
+          sudo apt-get -y install gcc pkg-config libwayland-dev libx11-dev \
+            libx11-xcb-dev libxkbcommon-x11-dev libgles2-mesa-dev \
+            libegl1-mesa-dev libffi-dev libxcursor-dev libvulkan-dev
+
+      - name: panel and cmd (CGO_ENABLED=1)
+        run: |
+          CGO_ENABLED=1 go vet ./internal/ui ./cmd/...
+          CGO_ENABLED=1 go build ./internal/ui ./cmd/...
+          CGO_ENABLED=1 go test -race ./internal/ui ./cmd/...
 
   # Spec § Build and install: CGO_ENABLED=1 is allowed only in cmd/docscan
   # and the UI package. A non-UI package that imports gioui.org or uses

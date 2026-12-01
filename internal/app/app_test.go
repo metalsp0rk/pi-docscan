@@ -258,13 +258,13 @@ func (f *fakeCapture) result(req scan.ScanRequest, n int) *scan.Result {
 
 type fakeProcessor struct{ h *harness }
 
-func (p *fakeProcessor) Process(ctx context.Context, spoolDir string, pages []string, profile string, resolution int) ([]string, error) {
+func (p *fakeProcessor) Process(ctx context.Context, req ProcessRequest) ([]string, error) {
 	p.h.mu.Lock()
 	defer p.h.mu.Unlock()
-	if len(pages) == 0 {
+	if len(req.Pages) == 0 {
 		return nil, errors.New("fake: no pages")
 	}
-	return nil, spool.WritePDF(spoolDir, strings.NewReader("pdf-of-"+profile))
+	return nil, spool.WritePDF(req.SpoolDir, strings.NewReader("pdf-of-"+req.Profile))
 }
 
 type fakeDeliverer struct{ h *harness }
