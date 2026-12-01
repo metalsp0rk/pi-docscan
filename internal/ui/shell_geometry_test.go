@@ -1,0 +1,162 @@
+//go:build linux
+
+package ui
+
+import (
+	"context"
+	"image"
+	"testing"
+
+	"gioui.org/gpu/headless"
+	"gioui.org/op"
+
+	"github.com/metalsp0rk/pi-docscan/internal/app"
+)
+
+// Geometry regression guards for issue #52. A color census passes even
+// when the layout is broken — the live shell once drew every token but
+// stacked them all on the left, the action column off-screen and the
+// choices at zero width. These tests push the real shell through a real
+// GPU context and assert WHERE the colors land: the big button in the
+// right half, the status strip spanning the bottom, the chips on the
+// left.
+
+const (
+	px = 800
+	py = 480
+)
+
+type shot struct{ img *image.RGBA }
+
+func shellScreenshot(t *testing.T, h *harness) *shot {
+	t.Helper()
+	w, err := headless.NewWindow(px, py)
+	if err != nil {
+		t.Skip("no headless GPU context here:", err)
+	}
+	defer w.Release()
+
+	ops := new(op.Ops)
+	h.a.render(testTheme(t), h.st, frameCtx(ops))
+	if err := w.Frame(ops); err != nil {
+		t.Fatal("Frame:", err)
+	}
+	img := image.NewRGBA(image.Rect(0, 0, px, py))
+	if err := w.Screenshot(img); err != nil {
+		t.Fatal(err)
+	}
+	return &shot{img}
+}
+
+// countNear counts pixels matching col (±tol, opaque) inside [x0,x1)×[y0,y1).
+func (s *shot) countNear(x0, y0, x1, y1 int, col [3]int, tol int) int {
+	n := 0
+	for y := y0; y < y1; y++ {
+		for x := x0; x < x1; x++ {
+			i := s.img.PixOffset(x, y)
+			if s.img.Pix[i+3] < 200 {
+				continue
+			}
+			ok := true
+			for c := 0; c < 3; c++ {
+				d := int(s.img.Pix[i+c]) - col[c]
+				if d < -tol || d > tol {
+					ok = false
+					break
+				}
+			}
+			if ok {
+				n++
+			}
+		}
+	}
+	return n
+}
+
+func (s *shot) isNear(x, y int, col [3]int, tol int) bool {
+	i := s.img.PixOffset(x, y)
+	if s.img.Pix[i+3] < 200 {
+		return false
+	}
+	for c := 0; c < 3; c++ {
+		d := int(s.img.Pix[i+c]) - col[c]
+		if d < -tol || d > tol {
+			return false
+		}
+	}
+	return true
+}
+
+var (
+	rgbPrimary = [3]int{0x7a, 0xa2, 0xf7}
+	rgbDanger  = [3]int{0xf7, 0x76, 0x8e}
+	rgbSurface = [3]int{0x24, 0x28, 0x3b}
+	rgbInk     = [3]int{0xa9, 0xb1, 0xd6}
+)
+
+// rightBox is where the action column lives on the 800×480 shell: the
+// last scanW(260)+pad(12) before the right padding.
+var rightBox = []int{px - 260 - 12 - 8, 70, px - 4, py - 90}
+
+// TestReadyShellGeometryPutsScanOnTheRight: the Scan button (primary
+// blue) must occupy the right half; the status strip must span the
+// bottom edge; the page-size chips (surface cards) must paint the upper
+// left. This failed when the unpinned action column measured the whole
+// panel and Flexed the choices to zero.
+func TestReadyShellGeometryPutsScanOnTheRight(t *testing.T) {
+	h := newHarness(t)
+	h.waitFor("Ready", func(s app.Snapshot) bool { return s.Screen == app.ScreenReady })
+
+	s := shellScreenshot(t, h)
+
+	if n := s.countNear(rightBox[0], rightBox[1], rightBox[2], rightBox[3], rgbPrimary, 8); n < 8000 {
+		t.Errorf("Scan button primary pixels in right column = %d, want a big blue button (>= 8000); shell collapsed?", n)
+	}
+	if n := s.countNear(rightBox[0], rightBox[1], rightBox[2], rightBox[3], rgbDanger, 8); n > 100 {
+		t.Errorf("danger red %d px on the Ready shell: Abort must not paint while idle", n)
+	}
+
+	// Status strip: a surface card touching the bottom inset, full width.
+	for _, x := range []int{60, 400, px - 60} {
+		if !s.isNear(x, py-30, rgbSurface, 8) && !s.isNear(x, py-30, rgbInk, 24) {
+			i := s.img.PixOffset(x, py-30)
+			t.Errorf("no status strip at x=%d, bottom pixel = %v,%v,%v",
+				x, s.img.Pix[i], s.img.Pix[i+1], s.img.Pix[i+2])
+		}
+	}
+
+	// Chips on the upper left: the first size row paints surface cards
+	// there (and the selected one blue), while the old broken layout
+	// left the right half plain bg.
+	if n := s.countNear(10, 24, 520, 150, rgbSurface, 8); n < 3000 {
+		t.Errorf("surface pixels in the chip band = %d, want the choices painted upper-left", n)
+	}
+}
+
+// TestBusyShellGeometryAbortOnTheRight: while a scan runs, the red
+// Abort occupies the same right column (and no blue Scan remains).
+func TestBusyShellGeometryAbortOnTheRight(t *testing.T) {
+	h := newHarnessCapture(t, func(root, _ string) app.Capturer {
+		return &slowCapture{root: root}
+	})
+	h.waitFor("Ready", func(s app.Snapshot) bool { return s.Screen == app.ScreenReady })
+	if err := h.ctrl.PressScan(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	h.waitFor("Working", func(s app.Snapshot) bool { return s.Screen == app.ScreenWorking })
+
+	s := shellScreenshot(t, h)
+
+	if n := s.countNear(rightBox[0], rightBox[1], rightBox[2], rightBox[3], rgbDanger, 8); n < 8000 {
+		t.Errorf("Abort red pixels in right column = %d, want >= 8000", n)
+	}
+	if n := s.countNear(rightBox[0], rightBox[1], rightBox[2], rightBox[3], rgbPrimary, 8); n > 3000 {
+		t.Errorf("%d primary px beside the Abort — the shell must swap Scan for Abort, not stack", n)
+	}
+	// Progress bar: the strip carries the primary ladder sliver across
+	// the bottom (no pages landed yet → a sliver, not full; spec § The
+	// panel: never fake completion).
+	if n := s.countNear(30, py-80, px-30, py-50, rgbPrimary, 8); n < 100 {
+		t.Errorf("progress bar primary px = %d, want the bar visible in the strip while busy", n)
+	}
+}

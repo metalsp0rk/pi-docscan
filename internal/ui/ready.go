@@ -54,12 +54,6 @@ func (a *App) layoutShell(th *material.Theme, st *panelState, gtx layout.Context
 						return a.shellChoices(th, pst, gtx, snap, busy)
 					}),
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						// Stretch the action column to the full shell
-						// height so the Scan/Abort button claims all
-						// remaining space.
-						if h := gtx.Constraints.Max.Y; h > 0 {
-							gtx.Constraints.Min.Y = h
-						}
 						return a.shellActions(th, pst, gtx, snap, busy)
 					}),
 				)
@@ -193,7 +187,18 @@ func (a *App) toggleRow(th *material.Theme, gtx layout.Context, caption string, 
 // that cannot abort).
 func (a *App) shellActions(th *material.Theme, pst *readyState, gtx layout.Context, snap app.Snapshot, busy bool) layout.Dimensions {
 	return layout.Inset{Left: pad}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-		gtx.Constraints.Min.X = clamp(gtx.Dp(scanW), gtx.Constraints.Max.X)
+		// Pin the column to scanW in BOTH axes. Flexed children distribute
+		// mainMax, so an unpinned Max.X here once measured the whole panel
+		// wide and starved the choices column to zero (visible in the live
+		// shell: everything crammed to the left). The parent asked for this
+		// column's width; hand its children exactly that box.
+		if w := clamp(gtx.Dp(scanW), gtx.Constraints.Max.X); w > 0 {
+			gtx.Constraints.Min.X = w
+			gtx.Constraints.Max.X = w
+		}
+		if h := gtx.Constraints.Max.Y; h > 0 {
+			gtx.Constraints.Min.Y = h // Scan/Abort claims all remaining height
+		}
 
 		nav := layout.Flex{Axis: layout.Vertical}
 		navChildren := []layout.FlexChild{
