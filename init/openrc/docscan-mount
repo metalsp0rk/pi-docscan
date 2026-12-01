@@ -1,0 +1,38 @@
+#!/sbin/openrc-run
+# Spec § Display and service → Mounts. OPTIONAL OpenRC equivalent of
+# docscan-mount.service: mounts /etc/docscan/fstab.docscan via the distro
+# helpers. Shares in /etc/fstab need no helper at all; the path destination
+# never knows which of these mounted it. CIFS credentials live in a
+# credentials= file mode 0600 — never here, never in YAML.
+#
+# Enable with: rc-update add docscan-mount default
+
+description="Mount scan share destinations (optional)"
+
+: "${mounts_file:=/etc/docscan/fstab.docscan}"
+: "${umount_on_stop:=NO}"
+
+depend() {
+	need net
+	before docscan
+}
+
+start() {
+	if [ ! -e "$mounts_file" ]; then
+		ewarn "docscan-mount: $mounts_file absent; nothing to do"
+		return 0
+	fi
+	ebegin "Mounting scan shares from $mounts_file"
+	mount -a -T "$mounts_file"
+	eend $?
+}
+
+stop() {
+	[ "$umount_on_stop" = "YES" ] || return 0
+	if [ ! -e "$mounts_file" ]; then
+		return 0
+	fi
+	ebegin "Unmounting scan shares from $mounts_file"
+	umount -a -T "$mounts_file"
+	eend $?
+}

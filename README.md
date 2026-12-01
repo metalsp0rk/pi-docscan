@@ -33,6 +33,34 @@ go build -o /tmp/docscan ./cmd/docscan
   the appliance itself runs fullscreen under cage (the default).
 - `SIGTERM`/Ctrl-C closes the window and exits cleanly.
 
+## Running as an appliance service
+
+`init/` holds the service files (spec § Display and service): a systemd
+unit, an OpenRC script + conf.d file, and the optional share-mount helpers.
+In short:
+
+1. Create the `docscan` user and group; add it to the seatd group **plus**
+   `video input render scanner` — confirm the seatd group's name from your
+   distro's seatd package rather than guessing udev rules.
+2. Install the runtime packages: `cage`, `seatd`, Wayland/Mesa GLES,
+   `sane-backends` (for `scanimage`), optionally `tesseract`,
+   `cifs-utils`/`nfs-utils`.
+3. Put the binary at `/usr/bin/docscan`, config at
+   `/etc/docscan/config.yaml` (0640 root:docscan), secrets at
+   `/etc/docscan/environment` (0600 docscan-owned, names referenced by the
+   YAML), fonts at `/usr/share/docscan/fonts`.
+4. Boot to multi-user with **no display manager** — DRM has one master and
+   cage needs it. Enable seatd, then the panel:
+   `systemctl enable --now seatd docscan`, or
+   `rc-update add seatd default && rc-update add docscan default`.
+5. Optional: if a `path` destination lives on a share this host mounts,
+   copy `init/fstab.docscan.example` to `/etc/docscan/fstab.docscan` and
+   enable `docscan-mount`. Shares already in `/etc/fstab` need no helper.
+
+The panel never runs as root: the service drops to `docscan` before cage
+opens the display. On stop it cancels the scanner and leaves any in-flight
+upload queued for the next start.
+
 ## Specification
 
 The full product and technical contract lives in

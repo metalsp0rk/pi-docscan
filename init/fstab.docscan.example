@@ -1,0 +1,20 @@
+# Sample /etc/docscan/fstab.docscan — used by docscan-mount.service and
+# init/openrc/docscan-mount. Copy, edit, and set mode 0640 root:docscan.
+# Every line is fstab format: <device> <mountpoint> <fstype> <options> <dump> <pass>
+#
+# Create the mountpoint first (this file does not mkdir). Secrets never go
+# in this file: CIFS reads them from a credentials file, mode 0600.
+
+# CIFS/SMB share, credentials from /etc/docscan/cifs.cred (0600) holding:
+#   username=scanbot
+#   password=not-a-real-password
+# then a line like:
+#//fileserver.example/docs — never a real token here
+#//fileserver.example/scans  /mnt/scan-share  cifs  credentials=/etc/docscan/cifs.cred,uid=docscan,gid=docscan,file_mode=0660,dir_mode=0770,vers=3.1.1  0  0
+
+# NFS export:
+#nas.example:/srv/scans  /mnt/scan-nfs  nfs  defaults  0  0
+
+# AFP: only if the distro ships a mount helper (e.g. mount_afp). Sample
+# shape for whoever has one:
+#afp://server.example/Share  /mnt/scan-afp  fuse.afpfs  uid=docscan  0  0

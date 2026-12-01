@@ -1,0 +1,28 @@
+# /etc/conf.d/docscan — overrides for init/openrc/docscan (sourced by
+# openrc-run before the script runs; plain KEY=value lines).
+
+# The supervised command and its arguments: cage owns the display and
+# execs the panel, so one supervisor watches both (the systemd unit runs
+# the same ExecStart).
+#command=/usr/bin/cage
+#command_args="-s -- /usr/bin/docscan"
+
+# Drop privileges before the display opens (never run as root). On OpenRC
+# versions without supplementary-group support, confirm `id docscan` shows
+# the seat/video/input/render/scanner groups before reporting seat bugs.
+#command_user="docscan:docscan"
+
+# Secrets, same file systemd reads. Names only in YAML; values here.
+#conf_file=/etc/docscan/environment
+
+# seatd is the seat backend on both distros (spec § Display and service).
+#LIBSEAT_BACKEND=seatd
+
+# Restart behavior (supervise-daemon): unlimited respawns, 2s apart;
+# 30s stop timeout so the current page lands in the spool.
+#respawn_delay=2
+#respawn_max=0
+#respawn_period=60
+#supervisor_timeout_stop=30
+
+#pidfile=/run/docscan.pid

@@ -1,0 +1,33 @@
+# Spec § Display and service → Mounts. OPTIONAL oneshot: enable it only if
+# this host mounts share destinations itself (shares in /etc/fstab need no
+# helper at all — the path destination never knows which of these mounted
+# it).
+#
+# It calls the distro mount helpers (mount -t cifs, mount -t nfs) through
+# one fstab-format file: /etc/docscan/fstab.docscan, mode 0640
+# root:docscan. `mount -a -T` is idempotent: already-mounted lines are
+# skipped, so this unit is safe on every boot.
+#
+# CIFS credentials live in a credentials= file, mode 0600, never in the
+# YAML and never in this file. AFP only when the distro actually ships a
+# mount helper; then the operator adds a matching line (and installs the
+# helper) — this project does not vendor an AFP client.
+#
+# Enable with:  systemctl enable docscan-mount.service
+# The Before= edge orders it ahead of the panel whenever both are enabled.
+
+[Unit]
+Description=Mount scan share destinations
+Before=docscan.service
+After=network-online.target
+Wants=network-online.target
+ConditionPathExists=/etc/docscan/fstab.docscan
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/bin/mount -a -T /etc/docscan/fstab.docscan
+ExecStop=/usr/bin/umount -a -T /etc/docscan/fstab.docscan
+
+[Install]
+WantedBy=multi-user.target

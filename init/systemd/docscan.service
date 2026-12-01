@@ -1,0 +1,31 @@
+# Spec § Display and service → systemd. This listing is the spec's; change
+# it with a spec PR, not quietly.
+#
+# The appliance boots to multi-user with no display manager: DRM has one
+# master and cage needs it. seatd owns the seat; docscan drops to its own
+# user before cage opens the display (User=/Group= below).
+#
+# On stop the panel cancels scanimage, flushes job state, and exits; it
+# never finishes an upload during shutdown. That job resumes as `queued`
+# on the next start. TimeoutStopSec leaves room for the current page to
+# land in the spool.
+
+[Unit]
+Description=Document scan panel
+After=seatd.service network-online.target
+Wants=seatd.service network-online.target
+
+[Service]
+Type=simple
+User=docscan
+Group=docscan
+SupplementaryGroups=video input render scanner seat
+Environment=LIBSEAT_BACKEND=seatd
+EnvironmentFile=-/etc/docscan/environment
+ExecStart=/usr/bin/cage -s -- /usr/bin/docscan
+Restart=on-failure
+RestartSec=2
+TimeoutStopSec=30
+
+[Install]
+WantedBy=multi-user.target
