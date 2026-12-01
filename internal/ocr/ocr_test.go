@@ -9,6 +9,8 @@ import (
 	"os"
 	"strings"
 	"testing"
+
+	"github.com/go-pdf/fpdf"
 )
 
 // fakePDF is a minimal stand-in that the page-count parser can read:
@@ -96,6 +98,20 @@ func TestResolveModeMatrix(t *testing.T) {
 	}
 }
 
+// realPDFPage builds a genuine one-page PDF with the same assembly library
+// the pipeline uses, so the fallback merge (pdfcpu) can actually parse what
+// the fake tesseract "produces".
+func realPDFPage(t *testing.T) []byte {
+	t.Helper()
+	var buf bytes.Buffer
+	doc := fpdf.New("P", "pt", "letter", "")
+	doc.AddPage()
+	if err := doc.Output(&buf); err != nil {
+		t.Fatalf("build real pdf page: %v", err)
+	}
+	return buf.Bytes()
+}
+
 func TestApplyHappyPath(t *testing.T) {
 	tmp := t.TempDir()
 	in := PDFInput{PDF: fakePDF(1), Pages: [][]byte{pngFixture(t)}}
@@ -123,12 +139,13 @@ func TestApplyFallsBackToPageImages(t *testing.T) {
 		PDF:   fakePDF(2),
 		Pages: [][]byte{pngFixture(t), pngFixture(t)},
 	}
-	// Fake tesseract: rejects PDF input, accepts page images.
+	// Fake tesseract: rejects PDF input, OCRs the page images into real
+	// one-page PDFs (issue #39: those are now merged into one document).
 	opts := fakeOptions(tmp, fakeRunner(t, func(args []string) ([]byte, error) {
 		if strings.HasSuffix(args[0], ".pdf") {
 			return nil, fmt.Errorf("unsupported input type: pdf")
 		}
-		return fakePDF(1), nil
+		return realPDFPage(t), nil
 	}))
 	res, err := Apply(context.Background(), in, opts)
 	if err != nil {
@@ -137,16 +154,57 @@ func TestApplyFallsBackToPageImages(t *testing.T) {
 	if res.Skipped {
 		t.Fatalf("unexpected skip: %s", res.Reason)
 	}
-	if res.PDF != nil {
-		t.Errorf("fallback path must not return a single PDF, got %d bytes", len(res.PDF))
+	if got, _ := pdfPageCount(res.PDF); got != 2 {
+		t.Fatalf("merged PDF has %d pages, want 2", got)
 	}
-	if len(res.Pages) != 2 {
-		t.Fatalf("expected 2 page PDFs, got %d", len(res.Pages))
+}
+
+func TestApplyFallbackMergeFailureSkips(t *testing.T) {
+	// A fake tesseract that "produces" unparseable page PDFs: the merge
+	// fails, the stage skips honestly, the job still ships its image PDF.
+	tmp := t.TempDir()
+	in := PDFInput{
+		PDF:   fakePDF(2),
+		Pages: [][]byte{pngFixture(t), pngFixture(t)},
 	}
-	for i, p := range res.Pages {
-		if len(p) == 0 {
-			t.Errorf("page %d PDF is empty", i)
+	opts := fakeOptions(tmp, fakeRunner(t, func(args []string) ([]byte, error) {
+		if strings.HasSuffix(args[0], ".pdf") {
+			return nil, fmt.Errorf("unsupported input type: pdf")
 		}
+		return fakePDF(1), nil // not a real PDF — merge will choke
+	}))
+	res, err := Apply(context.Background(), in, opts)
+	if err != nil {
+		t.Fatalf("Apply: %v", err)
+	}
+	if !res.Skipped || res.Reason != "ocr fallback output cannot be merged" {
+		t.Fatalf("res = %+v, want skip with the merge reason", res)
+	}
+}
+
+func TestApplyFallbackSinglePage(t *testing.T) {
+	// One page: the merge shortcut returns tesseract's PDF untouched.
+	tmp := t.TempDir()
+	real := realPDFPage(t)
+	in := PDFInput{
+		PDF:   fakePDF(1),
+		Pages: [][]byte{pngFixture(t)},
+	}
+	opts := fakeOptions(tmp, fakeRunner(t, func(args []string) ([]byte, error) {
+		if strings.HasSuffix(args[0], ".pdf") {
+			return nil, fmt.Errorf("unsupported input type: pdf")
+		}
+		return real, nil
+	}))
+	res, err := Apply(context.Background(), in, opts)
+	if err != nil {
+		t.Fatalf("Apply: %v", err)
+	}
+	if res.Skipped {
+		t.Fatalf("unexpected skip: %s", res.Reason)
+	}
+	if !bytes.Equal(res.PDF, real) {
+		t.Errorf("single-page fallback must pass the PDF through unchanged")
 	}
 }
 
@@ -277,7 +335,7 @@ func TestApplyPagesFallbackOnlyInput(t *testing.T) {
 	tmp := t.TempDir()
 	in := PDFInput{Pages: [][]byte{pngFixture(t), pngFixture(t)}}
 	opts := fakeOptions(tmp, fakeRunner(t, func(args []string) ([]byte, error) {
-		return fakePDF(1), nil
+		return realPDFPage(t), nil
 	}))
 	res, err := Apply(context.Background(), in, opts)
 	if err != nil {
@@ -286,8 +344,8 @@ func TestApplyPagesFallbackOnlyInput(t *testing.T) {
 	if res.Skipped {
 		t.Fatalf("unexpected skip: %s", res.Reason)
 	}
-	if len(res.Pages) != 2 {
-		t.Fatalf("expected 2 page PDFs, got %d", len(res.Pages))
+	if got, _ := pdfPageCount(res.PDF); got != 2 {
+		t.Fatalf("merged PDF has %d pages, want 2", got)
 	}
 }
 

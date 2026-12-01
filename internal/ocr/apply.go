@@ -106,8 +106,10 @@ func applyPrimary(ctx context.Context, input PDFInput, opts Options, language st
 	return Result{PDF: data}, true
 }
 
-// applyFallback OCRs each page image individually and returns the per-page PDFs.
-// The pipeline (#8) assembles them; this package deliberately does not concatenate.
+// applyFallback OCRs each page image individually, then merges the per-page
+// PDFs into the document tesseract could not produce in one pass (issue
+// #39). A merge or page-count failure skips the stage like any other OCR
+// failure — the image PDF ships and the person sees "Skipped: text".
 func applyFallback(ctx context.Context, input PDFInput, opts Options, language string) Result {
 	var pagePDFs [][]byte
 	for i, page := range input.Pages {
@@ -126,5 +128,16 @@ func applyFallback(ctx context.Context, input PDFInput, opts Options, language s
 		}
 		pagePDFs = append(pagePDFs, data)
 	}
-	return Result{Pages: pagePDFs}
+	merged, err := mergePagePDFs(ctx, pagePDFs)
+	if err != nil {
+		return Result{Skipped: true, Reason: "ocr fallback output cannot be merged"}
+	}
+	got, err := pdfPageCount(merged)
+	if err != nil {
+		return Result{Skipped: true, Reason: "ocr fallback output cannot be verified"}
+	}
+	if got != len(input.Pages) {
+		return Result{Skipped: true, Reason: fmt.Sprintf("page count mismatch: got %d, want %d", got, len(input.Pages))}
+	}
+	return Result{PDF: merged}
 }
