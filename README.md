@@ -32,6 +32,12 @@ go build -o /tmp/docscan ./cmd/docscan
 - `-fullscreen=false` opens an ordinary window on a Wayland or X11 session;
   the appliance itself runs fullscreen under cage (the default).
 - `SIGTERM`/Ctrl-C closes the window and exits cleanly.
+- `--once` runs one job headless — the integration hook (spec § Code
+  shape): `-images <dir>` feeds PNG/JPG pages (name order) through the
+  real controller, spool, pipeline, and destination; with no `-images` it
+  generates one blank letter page. Exit codes: `0` sent, `1` usage or
+  startup, `2` job failed, `3` retryable failure — the job stays queued
+  on disk, `4` interrupted.
 
 ## Build and package
 

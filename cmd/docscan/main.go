@@ -32,17 +32,25 @@ const (
 )
 
 func main() {
+	os.Exit(run())
+}
+
+func run() int {
 	var (
 		cfgPath    = flag.String("config", "", "config file ($DOCSCAN_CONFIG, else "+defaultConfig+", else "+devConfig+" in the working directory)")
 		fontDir    = flag.String("fonts", "", "directory containing the panel font (development override)")
 		fullscreen = flag.Bool("fullscreen", true, "run the panel fullscreen (disable for a dev window)")
 		showVer    = flag.Bool("version", false, "print version and exit")
+		once       = flag.Bool("once", false, "headless: run one job and exit (integration hook; see -images)")
+		images     = flag.String("images", "", "with --once: directory of page images (png/jpg); empty uses a fixture page")
+		profileSel = flag.String("profile", "", "with --once: profile name (default: ui.default_profile)")
+		destSel    = flag.String("dest", "", "with --once: destination name (default: ui.default_destination)")
 	)
 	flag.Parse()
 
 	if *showVer {
 		fmt.Println("docscan", version)
-		return
+		return 0
 	}
 
 	logf := logger()
@@ -62,7 +70,7 @@ func main() {
 	cfg, err := config.Load(path)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "docscan: config:", err)
-		os.Exit(1)
+		return 1
 	}
 
 	// Startup checks (spec § Configuration): fatal problems stop before the
@@ -83,22 +91,35 @@ func main() {
 		for _, c := range fatal {
 			fmt.Fprintf(os.Stderr, "docscan: startup check %s: %s\n", c.Name, c.Message)
 		}
-		os.Exit(1)
+		return 1
 	}
 
 	store, err := jobs.Open(cfg.State.DB)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "docscan: state:", err)
-		os.Exit(1)
+		return 1
 	}
 	defer store.Close()
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
+	// --once swaps the hardware for fixtures: the capturer reads a
+	// directory of images (or generates one page), everything downstream —
+	// controller, spool, store, pipeline, delivery — is the real thing
+	// (spec § Code shape → Tests).
+	captureFor := captureFactory(cfg, logf)
+	scannerInfo := func() app.ScannerInfo { return discover(cfg, ctx) }
+	if *once {
+		captureFor = onceCaptureFactory(*images, logf)
+		scannerInfo = func() app.ScannerInfo {
+			return app.ScannerInfo{Available: true, Name: "fixture"}
+		}
+	}
+
 	deps := app.Deps{
 		Store:        store,
-		CaptureFor:   captureFactory(cfg, logf),
+		CaptureFor:   captureFor,
 		Processor:    &pipelineProcessor{cfg: cfg, logf: logf},
 		Deliverer:    &deliverer{logf: logf},
 		Discover:     func(ctx context.Context) app.ScannerInfo { return discover(cfg, ctx) },
@@ -110,16 +131,25 @@ func main() {
 	ctrl, err := app.New(cfg, deps)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "docscan:", err)
-		os.Exit(1)
+		return 1
 	}
 	if err := ctrl.Start(ctx); err != nil {
 		fmt.Fprintln(os.Stderr, "docscan: startup recovery:", err)
-		os.Exit(1)
+		return 1
 	}
-	ctrl.SetScanner(discover(cfg, ctx))
+	ctrl.SetScanner(scannerInfo())
+
+	if *once {
+		return runOnce(ctx, ctrl, store, onceOptions{
+			Profile: *profileSel,
+			Dest:    *destSel,
+			Logf:    logf,
+		})
+	}
 
 	// The queue driver: due jobs deliver on their own clock (spec § Jobs
-	// and spool); the panel only reflects the count.
+	// and spool); the panel only reflects the count. --once exits with its
+	// own job's outcome and leaves any queue to the next service start.
 	go func() {
 		t := time.NewTicker(queueInterval)
 		defer t.Stop()
@@ -142,8 +172,9 @@ func main() {
 	}()
 	if err := panel.Run(ctx, ui.Options{FontDir: *fontDir, Fullscreen: *fullscreen}); err != nil {
 		fmt.Fprintln(os.Stderr, "docscan:", err)
-		os.Exit(1)
+		return 1
 	}
+	return 0
 }
 
 // logger writes the stable-code log lines the spec promises (codes live in
