@@ -83,6 +83,11 @@ In short:
 5. Optional: if a `path` destination lives on a share this host mounts,
    copy `init/fstab.docscan.example` to `/etc/docscan/fstab.docscan` and
    enable `docscan-mount`. Shares already in `/etc/fstab` need no helper.
+   Until the share is really mounted, its jobs queue ("Saved on this
+   device. It will send when it can.") — the destination refuses to write
+   when its configured root is not a mountpoint, so an unmounted share can
+   never fill the local disk; `require_mount: false` opts out for bind
+   mounts.
 
 The panel never runs as root: the service drops to `docscan` before cage
 opens the display. On stop it cancels the scanner and leaves any in-flight

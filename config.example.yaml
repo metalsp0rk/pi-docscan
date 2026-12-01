@@ -48,6 +48,11 @@ destinations:
     # Placeholders: {date} {time} {profile} {job} {name}. The write is
     # atomic and queue-not-fail: an unreachable share parks the job.
     path: /mnt/scan-share/scans/{date}/{name}
+    # The static root above must be a real mountpoint before anything is
+    # written (issue #32: an unmounted /mnt/... parks jobs instead of
+    # silently filling the wrong disk). Only turn this off for a bind
+    # mount you intend:
+    # require_mount: false
   - name: Vault
     type: sftp
     host: vault.example

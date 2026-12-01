@@ -366,6 +366,8 @@ A paperless consume directory is not a special destination type. Point a `path` 
 
 Write the PDF to a local directory. SMB, NFS, and AFP are this type after the operating system has mounted them. Write to a temporary name in the same directory, fsync, then rename into place, so a consumer never reads a partial file. The mount must already be present. If it is not, the job is queued, not failed, when the error is "no such device" or a timeout. Permission errors fail the job.
 
+"The mount must already be present" is checked, not trusted: before writing, the static root of the `path` template (the text before its first placeholder) must be a mountpoint — a different device or filesystem id from its parent. An empty mountpoint would otherwise take `mkdir -p` at its word and land documents on internal storage. A root that fails the check queues the job like a down share. `require_mount: false` on the destination turns the check off, for a bind mount on purpose (a bind mount shares its filesystem's device id, so the check cannot tell it apart from an empty mountpoint).
+
 ### sftp
 
 Pure-Go SSH. Host key verification is required against `known_hosts` (default `/etc/docscan/known_hosts`). No silent trust-on-first-use. Authentication is a private key (`key_path`) or a password from the environment. The environment variable is named on the destination (`password_env`, default `DOCSCAN_SFTP_PASSWORD`) so two SFTP destinations do not share a secret by accident. Passphrases use `passphrase_env` the same way.

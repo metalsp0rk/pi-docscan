@@ -166,6 +166,7 @@ func TestRunOnceSendsToPathDestination(t *testing.T) {
 	ctrl, store := onceSetup(t, cfgYAML(dir, fmt.Sprintf(`  - name: Share
     type: path
     path: %s/{date}/{name}
+    require_mount: false
 `, share)), images)
 
 	code := runOnce(context.Background(), ctrl, store, onceOptions{

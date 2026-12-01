@@ -110,6 +110,10 @@ type Destination struct {
 
 	// path + sftp: the remote/local template this destination writes to
 	Path string
+
+	// path only: refuse writes when the template's static root is not a
+	// real mountpoint (issue #32). Default true; bind mounts opt out.
+	RequireMount bool
 }
 
 // Spool is the on-disk copy location for unconfirmed jobs.
@@ -201,6 +205,7 @@ type rawDestination struct {
 	PassphraseEnv       *string `yaml:"passphrase_env"`
 	Path                *string `yaml:"path"`
 	KnownHosts          *string `yaml:"known_hosts"`
+	RequireMount        *bool   `yaml:"require_mount"`
 }
 
 type rawSpool struct {
