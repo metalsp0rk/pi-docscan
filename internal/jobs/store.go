@@ -213,6 +213,28 @@ func (s *Store) SetPaperlessTaskID(ctx context.Context, id, taskID string) error
 	return nil
 }
 
+// SetPageCount records the accepted page count after capture. The count is
+// unknown when the job row is created (the person may cancel mid-scan), so
+// it is written once capture finishes.
+func (s *Store) SetPageCount(ctx context.Context, id string, pages int) error {
+	if pages < 0 {
+		return fmt.Errorf("jobs: page count must be >= 0, got %d", pages)
+	}
+	res, err := s.db.ExecContext(contextOf(ctx), `UPDATE jobs SET page_count = ?, updated_at = ? WHERE id = ?`,
+		pages, formatTime(time.Now().UTC()), id)
+	if err != nil {
+		return fmt.Errorf("jobs: set page count: %w", err)
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return fmt.Errorf("jobs: set page count: %w", err)
+	}
+	if n == 0 {
+		return fmt.Errorf("%w: %s", ErrNotFound, id)
+	}
+	return nil
+}
+
 // PaperlessTaskID returns the stored task id, or "" when there is none.
 func (s *Store) PaperlessTaskID(ctx context.Context, id string) (string, error) {
 	j, err := s.Get(ctx, id)

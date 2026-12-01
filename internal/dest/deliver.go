@@ -48,6 +48,13 @@ func newTerminal(reason string, err error) error {
 	return &terminalError{Reason: reason, Err: err}
 }
 
+// NewTerminalError is the exported constructor for a terminal delivery
+// failure: ReasonFor surfaces the operator sentence, IsQueue reports false.
+// Delivery adapters above the Send functions (for example a wiring check
+// inside the deliverer) use it so their own failures carry a sentence too.
+// The cause is for logs only; never pass secret material through it.
+func NewTerminalError(reason string, err error) error { return newTerminal(reason, err) }
+
 // IsQueue reports whether err means "queue the job for retry" rather than
 // "fail it" (spec § Jobs and spool). Everything that is not a QueueError —
 // including plain internal errors — is treated as terminal by the worker,

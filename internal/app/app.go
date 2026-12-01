@@ -1,0 +1,1083 @@
+// Package app is the screen state machine: it decides which screen is
+// showing and what pressing Scan means. It imports no Gio and reaches the
+// rest of the system only through interfaces for capture, stages, and
+// upload (spec § How a scan runs); the panel renders Snapshot and forwards
+// gestures back as the exported methods.
+package app
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"sync"
+	"time"
+
+	"github.com/metalsp0rk/pi-docscan/internal/config"
+	"github.com/metalsp0rk/pi-docscan/internal/dest"
+	"github.com/metalsp0rk/pi-docscan/internal/jobs"
+	"github.com/metalsp0rk/pi-docscan/internal/scan"
+	"github.com/metalsp0rk/pi-docscan/internal/spool"
+)
+
+// Screen is the scan-path screen the panel shows (spec § The panel: four
+// screens; Settings is a gear on Ready, not a fifth mode — modeled here as
+// a flag, not a Screen value).
+type Screen int
+
+const (
+	ScreenReady Screen = iota
+	ScreenWorking
+	ScreenCheck
+	ScreenSent
+)
+
+// Busy is what the Working screen is doing (spec § How a scan runs keeps
+// Uploading off the four panel screens; the Working screen carries it).
+type Busy int
+
+const (
+	BusyNone Busy = iota
+	BusyScanning
+	BusyAppending // Check → "add another sheet" → Working for one sheet
+	BusySending   // Check → Send: processing stages, then upload
+)
+
+// Panel sentences from spec § Errors the person sees and § Working. They
+// are stable copy; the panel renders them verbatim.
+const (
+	SentenceScanNotInstalled = "Scanning is not installed."
+	SentenceNoScanner        = "No scanner found. Check the cable."
+	SentenceScannerBusy      = "Scanner is in use."
+	SentenceScanFailed       = "The scan failed. Try again."
+	SentenceAssembleFailed   = "The document could not be assembled."
+	SentenceSent             = "Sent."
+	SentenceQueued           = "Saved on this device. It will send when it can."
+	SentenceFeederEmpty      = "Put the pages in the feeder."
+	SentenceFlatbedFlip      = "Turn this sheet over."
+	SentenceFlatbedAddMore   = "Add another sheet"
+	SentenceTurnStackOver    = "Turn the stack over, keep the same order, and put it back."
+)
+
+// Prompt is the single prompt + single confirmation the Working screen
+// shows (spec § The panel → Working).
+type Prompt struct {
+	Kind scan.PromptKind
+	Text string
+}
+
+// ScannerInfo is the discovered scanner state for the Ready/Settings
+// screens: name when found, reason line when not.
+type ScannerInfo struct {
+	Available bool
+	Name      string
+	Reason    string // panel sentence when unavailable ("Scanning is not installed." / …)
+}
+
+// TriState carries a stage mark: on, off, or the tool is unavailable.
+type TriState int
+
+const (
+	StageOff TriState = iota
+	StageOn
+	StageUnavailable
+)
+
+// StageMarks are the active profile's stage marks (spec § Ready).
+type StageMarks struct {
+	Deskew, Sharpen, Text TriState
+}
+
+// CheckPage is one spooled page in reading order.
+type CheckPage struct {
+	Number int    // 1-based
+	Path   string // spool path
+}
+
+// Snapshot is everything the panel renders. It is a value; callers own it.
+type Snapshot struct {
+	Screen       Screen
+	SettingsOpen bool
+
+	Destinations []string // panel names, config order
+	Destination  string   // selected
+	Profiles     []string
+	Profile      string
+	Sides        scan.Side
+	Pages        scan.PagesIntent
+	Marks        StageMarks
+	Scanner      ScannerInfo
+	ScanEnabled  bool
+	ScanReason   string // why Scan is disabled (one line), "" when enabled
+	QueueCount   int
+
+	Busy   Busy
+	Prompt *Prompt // non-nil only while the capture waits on the person
+
+	CheckPages []CheckPage
+	Skipped    []string // stages that did not run for this job (Check marks)
+
+	SentLine   string
+	SentSticky bool      // a non-retryable failure waits for a tap
+	SentUntil  time.Time // auto return for the retryable/success path
+
+	ErrLine string // one-line error shown on Ready until the next action
+}
+
+// JobStore is the controller's view of the SQLite queue (satisfied by
+// *jobs.Store). Every state write happens before the transition it guards
+// (spec § How a scan runs).
+type JobStore interface {
+	CreateJob(ctx context.Context, spec jobs.Spec) (jobs.Job, error)
+	Get(ctx context.Context, id string) (jobs.Job, error)
+	SetState(ctx context.Context, id string, state jobs.State) (jobs.Job, error)
+	SetPageCount(ctx context.Context, id string, pages int) error
+	FinishJob(ctx context.Context, id string, finalState jobs.State) (jobs.Job, error)
+	SetPaperlessTaskID(ctx context.Context, id, taskID string) error
+	PaperlessTaskID(ctx context.Context, id string) (string, error)
+	MarkRetry(ctx context.Context, id string, now time.Time) (jobs.Job, error)
+	DueJobs(ctx context.Context, now time.Time) ([]jobs.Job, error)
+	QueueCount(ctx context.Context) (int, error)
+	RecoverStartup(ctx context.Context, now time.Time) (jobs.Recovery, error)
+}
+
+// Capturer runs one document-level scan (satisfied by *scan.Capture).
+type Capturer interface {
+	Scan(ctx context.Context, req scan.ScanRequest, prompt scan.PromptHandler) (*scan.Result, error)
+}
+
+// Processor runs the post-capture stages (deskew, sharpen, PDF assembly,
+// OCR) and writes {spoolDir}/document.pdf. It returns the names of stages
+// that did not run (spec: a skipped stage never fails the job).
+type Processor interface {
+	Process(ctx context.Context, spoolDir string, pages []string, profile string, resolution int) (skipped []string, err error)
+}
+
+// Deliverer sends the finished PDF. It returns dest-classified errors:
+// dest.IsQueue true means queue the job; anything else is terminal.
+// saveTaskID stores a paperless task id the moment it exists (idempotency).
+type Deliverer interface {
+	Send(ctx context.Context, job jobs.Job, pdfPath string, saveTaskID func(string)) error
+}
+
+// Deps wires the controller to the outside. All functions are called with
+// no controller lock held.
+type Deps struct {
+	Store JobStore
+	// CaptureFor returns a capturer rooted at the spool dir; jobID may be a
+	// nested path (job id + "/append-N") so "add another sheet" captures
+	// into its own subtree before the merge.
+	CaptureFor func(spoolDir, jobID string) Capturer
+	Processor  Processor
+	Deliverer  Deliverer
+	// Discover re-probes the scanner (Settings rescan). May be nil.
+	Discover func(ctx context.Context) ScannerInfo
+	// TestDest checks one destination reaches its host (Settings test).
+	// May be nil.
+	TestDest func(ctx context.Context, d config.Destination) error
+	// OCRAvailable reports tesseract presence (stage marks: text shows
+	// unavailable without it). Nil means available.
+	OCRAvailable func() bool
+	Now          func() time.Time
+	Log          func(level, msg string)
+	Notify       func() // wakes the panel to re-render; may be called from any goroutine
+}
+
+// Controller is the screen state machine. Exported methods are safe from
+// any goroutine.
+type Controller struct {
+	mu sync.Mutex
+
+	cfg   *config.Config
+	deps  Deps
+	prof  map[string]*config.Profile // runtime-editable copies (Settings)
+	profs []string                   // profile names, config order
+	dests []string                   // destination names, config order
+
+	screen       Screen
+	settingsOpen bool
+	destName     string
+	profName     string
+	sides        scan.Side
+	pagesIntent  scan.PagesIntent
+	scanner      ScannerInfo
+	queueCount   int
+	errLine      string
+
+	job    *activeJob
+	prompt *promptWait
+	cancel chan struct{} // closed to cancel the in-flight scan
+	busy   Busy
+
+	sent     sentState
+	now      func() time.Time
+	queueRun bool       // a queue pass is running
+	queueMu  sync.Mutex // guards queueRun; queue IO never blocks the panel
+}
+
+type activeJob struct {
+	id        string
+	spoolDir  string
+	pages     []string
+	skipped   []string
+	pdfPath   string
+	appendSeq int
+}
+
+type promptWait struct {
+	kind scan.PromptKind
+	ch   chan scan.PromptAction
+}
+
+type sentState struct {
+	line   string
+	sticky bool
+	until  time.Time
+}
+
+// New builds the controller. Selections default to ui.default_profile /
+// ui.default_destination when present, else the first of the list. cfg is
+// owned by the controller from here (runtime copies of profiles).
+func New(cfg *config.Config, deps Deps) (*Controller, error) {
+	if cfg == nil || deps.Store == nil || deps.CaptureFor == nil || deps.Processor == nil || deps.Deliverer == nil {
+		return nil, errors.New("app: New requires cfg and all Deps services")
+	}
+	if len(cfg.Profiles) == 0 || len(cfg.Destinations) == 0 {
+		return nil, errors.New("app: config has no profiles or destinations")
+	}
+	c := &Controller{cfg: cfg, deps: deps, prof: map[string]*config.Profile{}}
+	for i := range cfg.Profiles {
+		p := cfg.Profiles[i]
+		c.prof[p.Name] = &p
+		c.profs = append(c.profs, p.Name)
+	}
+	for _, d := range cfg.Destinations {
+		c.dests = append(c.dests, d.Name)
+	}
+	c.destName = pickDefault(c.dests, cfg.UI.DefaultDestination)
+	c.profName = pickDefault(c.profs, cfg.UI.DefaultProfile)
+	c.now = deps.Now
+	if c.now == nil {
+		c.now = time.Now
+	}
+	return c, nil
+}
+
+func pickDefault(names []string, want string) string {
+	for _, n := range names {
+		if n == want {
+			return n
+		}
+	}
+	return names[0]
+}
+
+// Start runs startup recovery (a job mid-upload with no task id is
+// re-queued; one with a task id resumes polling — spec § Jobs and spool)
+// and primes the queue count.
+func (c *Controller) Start(ctx context.Context) error {
+	rec, err := c.deps.Store.RecoverStartup(ctx, c.now())
+	if err != nil {
+		return err
+	}
+	for _, j := range append(append([]jobs.Job{}, rec.ReQueued...), rec.ResumePolling...) {
+		c.logf("info", "startup: job %s re-queued (was %s)", short(j.ID), j.State)
+	}
+	c.refreshQueue(ctx)
+	return nil
+}
+
+// SetScanner updates the discovered scanner (startup checks and Settings
+// rescan funnel here).
+func (c *Controller) SetScanner(info ScannerInfo) {
+	c.mu.Lock()
+	c.scanner = info
+	c.mu.Unlock()
+	c.notify()
+}
+
+// --- Ready selections ---------------------------------------------------
+
+// SelectDestination picks a destination by panel name (Ready tap).
+func (c *Controller) SelectDestination(name string) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if !contains(c.dests, name) {
+		return fmt.Errorf("app: unknown destination %q", name)
+	}
+	c.destName = name
+	c.notify()
+	return nil
+}
+
+// SelectProfile picks a profile by name (Ready tap).
+func (c *Controller) SelectProfile(name string) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if !contains(c.profs, name) {
+		return fmt.Errorf("app: unknown profile %q", name)
+	}
+	c.profName = name
+	c.notify()
+	return nil
+}
+
+// SetSides sets One side / Both sides (always available; hardware duplex
+// is only an optimization — spec § The panel → Ready).
+func (c *Controller) SetSides(s scan.Side) {
+	c.mu.Lock()
+	c.sides = s
+	c.mu.Unlock()
+	c.notify()
+}
+
+// SetPages sets This page / Whole stack.
+func (c *Controller) SetPages(p scan.PagesIntent) {
+	c.mu.Lock()
+	c.pagesIntent = p
+	c.mu.Unlock()
+	c.notify()
+}
+
+// --- Scan flow ----------------------------------------------------------
+
+// PressScan starts a job: the row is created (state captured) with the
+// selected destination copied onto it as a frozen snapshot, so a later
+// config edit cannot redirect this job (spec § Destinations). Capture runs
+// in a goroutine; the panel shows Working.
+func (c *Controller) PressScan(ctx context.Context) error {
+	c.mu.Lock()
+	if c.screen != ScreenReady || c.settingsOpen {
+		c.mu.Unlock()
+		return errors.New("app: Scan only from Ready")
+	}
+	if !c.scanner.Available {
+		reason := c.scanner.Reason
+		if reason == "" {
+			reason = SentenceScanNotInstalled
+		}
+		c.mu.Unlock()
+		return errors.New(reason)
+	}
+	profile := c.profile()
+	req := scan.ScanRequest{
+		Device:           c.scanner.Name,
+		Side:             c.sides,
+		Pages:            c.pagesIntent,
+		PageSize:         profile.PageSize,
+		Mode:             profile.Mode,
+		Resolution:       profile.Resolution,
+		ADFReversesStack: c.cfg.Scanner.ADFReversesStack,
+		SkipBlankPages:   c.skipBlank(profile),
+		Timeout:          c.cfg.Scanner.Timeout,
+	}
+	if profile.PageSize == "photo" && profile.WidthMm != nil && profile.HeightMm != nil {
+		req.WidthMm, req.HeightMm = *profile.WidthMm, *profile.HeightMm
+	}
+	d, err := c.destinationLocked()
+	if err != nil {
+		c.mu.Unlock()
+		return err
+	}
+	snap, err := d.Snapshot()
+	if err != nil {
+		c.mu.Unlock()
+		return err
+	}
+	spec := jobs.Spec{
+		Profile:             profile.Name,
+		DestinationName:     d.Name,
+		DestinationSnapshot: snap,
+		PageCount:           0,
+		CreatedAt:           c.now(),
+	}
+	job, err := c.deps.Store.CreateJob(ctx, spec)
+	if err != nil {
+		c.mu.Unlock()
+		return err
+	}
+	aj := &activeJob{id: job.ID, spoolDir: spool.Root(c.cfg.Spool.Dir, job.ID)}
+	req.JobID = job.ID
+	c.job = aj
+	c.screen = ScreenWorking
+	c.busy = BusyScanning
+	c.errLine = ""
+	c.cancel = make(chan struct{})
+	cancelCh := c.cancel
+	c.mu.Unlock()
+	c.notify()
+
+	go c.runScan(ctx, cancelCh, aj, req)
+	return nil
+}
+
+func (c *Controller) runScan(ctx context.Context, cancelCh chan struct{}, aj *activeJob, req scan.ScanRequest) {
+	scanCtx, stop := context.WithCancel(ctx)
+	defer stop()
+	go func() {
+		select {
+		case <-cancelCh:
+			stop()
+		case <-scanCtx.Done():
+		}
+	}()
+
+	res, err := c.deps.CaptureFor(c.cfg.Spool.Dir, aj.id).Scan(scanCtx, req, c.promptHandler())
+
+	c.mu.Lock()
+	if c.job != aj || c.screen != ScreenWorking {
+		c.mu.Unlock() // superseded (cancel completed some other way)
+		return
+	}
+	c.prompt = nil
+	c.cancel = nil
+	switch {
+	case err == nil:
+		aj.pages = res.Pages
+		c.acceptPagesLocked(aj)
+		c.screen = ScreenCheck
+		c.busy = BusyNone
+	case isCancelled(err) || scanCtx.Err() != nil:
+		if res != nil && len(res.Pages) > 0 {
+			// Cancel keeps accepted pages and goes to Check (spec).
+			aj.pages = res.Pages
+			c.acceptPagesLocked(aj)
+			c.screen = ScreenCheck
+			c.busy = BusyNone
+		} else {
+			// No pages: Ready and no job left behind.
+			c.finishJobLocked(aj, jobs.Discarded)
+			c.removeSpoolLocked(aj)
+			c.job = nil
+			c.screen = ScreenReady
+			c.busy = BusyNone
+		}
+	default:
+		// A hardware or driver failure is not the person's choice: the
+		// job fails (jobs.CanTransition allows captured → failed). The
+		// spool survives: failed and queued files are kept for
+		// inspection (spec § Jobs and spool); only a discard deletes.
+		c.logf("error", "scan_failed: job %s: %v", short(aj.id), err)
+		c.finishJobLocked(aj, jobs.Failed)
+		c.job = nil
+		c.screen = ScreenReady
+		c.busy = BusyNone
+		c.errLine = SentenceScanFailed
+	}
+	c.mu.Unlock()
+	c.notify()
+}
+
+// acceptPagesLocked records the accepted page count in SQLite before any
+// later transition that matters after power loss.
+func (c *Controller) acceptPagesLocked(aj *activeJob) {
+	ctx := contextOf(c)
+	if err := c.deps.Store.SetPageCount(ctx, aj.id, len(aj.pages)); err != nil {
+		c.logf("warning", "set page count job %s: %v", short(aj.id), err)
+	}
+}
+
+// CancelScan stops the current scanimage process (via context cancel in
+// the capture layer). Accepted pages survive; see runScan.
+func (c *Controller) CancelScan() {
+	c.mu.Lock()
+	if c.cancel != nil {
+		close(c.cancel)
+		c.cancel = nil // idempotent: the run sees cancellation once
+	}
+	c.mu.Unlock()
+}
+
+// ResolvePrompt answers the current Working prompt from a panel tap.
+func (c *Controller) ResolvePrompt(action scan.PromptAction) {
+	c.mu.Lock()
+	p := c.prompt
+	if p != nil {
+		c.prompt = nil
+	}
+	c.mu.Unlock()
+	if p != nil {
+		p.ch <- action
+	}
+}
+
+func (c *Controller) promptHandler() scan.PromptHandler {
+	return func(ctx context.Context, kind scan.PromptKind) (scan.PromptAction, error) {
+		w := &promptWait{kind: kind, ch: make(chan scan.PromptAction, 1)}
+		c.mu.Lock()
+		c.prompt = w
+		c.mu.Unlock()
+		c.notify()
+		select {
+		case a := <-w.ch:
+			return a, nil
+		case <-ctx.Done():
+			return scan.Cancel, ctx.Err()
+		}
+	}
+}
+
+// --- Check screen -------------------------------------------------------
+
+// RemovePage drops one Check page and renumbers the rest so the spool
+// stays a contiguous 001..NNN set.
+func (c *Controller) RemovePage(number int) error {
+	c.mu.Lock()
+	if c.screen != ScreenCheck || c.job == nil {
+		c.mu.Unlock()
+		return errors.New("app: RemovePage only from Check")
+	}
+	aj := c.job
+	pagesDir := filepath.Join(aj.spoolDir, "pages")
+	c.mu.Unlock()
+
+	paths, err := spool.ListPages(aj.spoolDir)
+	if err != nil {
+		return err
+	}
+	kept := make([][]byte, 0, len(paths))
+	for i, p := range paths {
+		if i == number-1 {
+			continue
+		}
+		b, err := os.ReadFile(p)
+		if err != nil {
+			return err
+		}
+		kept = append(kept, b)
+	}
+	if len(kept) == 0 {
+		// Removing the last page discards the job (Check has no empty state).
+		c.mu.Lock()
+		c.finishJobLocked(aj, jobs.Discarded)
+		c.removeSpoolLocked(aj)
+		c.job = nil
+		c.screen = ScreenReady
+		c.mu.Unlock()
+		c.notify()
+		return nil
+	}
+	for i, b := range kept {
+		if err := spool.WritePage(aj.spoolDir, i+1, b); err != nil {
+			return err
+		}
+	}
+	for i := len(kept) + 1; i <= len(paths); i++ {
+		if err := os.Remove(filepath.Join(pagesDir, fmt.Sprintf("%03d.png", i))); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+	}
+
+	c.mu.Lock()
+	aj.pages = relPaths(aj.spoolDir, kept, len(kept))
+	c.deps.Store.SetPageCount(contextOf(c), aj.id, len(aj.pages))
+	c.mu.Unlock()
+	c.notify()
+	return nil
+}
+
+// AddSheet returns to Working for exactly one sheet (current sides,
+// This-page capture), merges the new pages onto the Check set, and comes
+// back to Check (spec § The panel → Check).
+func (c *Controller) AddSheet(ctx context.Context) error {
+	c.mu.Lock()
+	if c.screen != ScreenCheck || c.job == nil {
+		c.mu.Unlock()
+		return errors.New("app: AddSheet only from Check")
+	}
+	if !c.scanner.Available {
+		reason := c.scanner.Reason
+		c.mu.Unlock()
+		return errors.New(reason)
+	}
+	aj := c.job
+	profile := c.profile()
+	aj.appendSeq++
+	appendID := fmt.Sprintf("%s/append-%d", aj.id, aj.appendSeq)
+	req := scan.ScanRequest{
+		JobID:            appendID,
+		Device:           c.scanner.Name,
+		Side:             c.sides,
+		Pages:            scan.ThisPage,
+		PageSize:         profile.PageSize,
+		Mode:             profile.Mode,
+		Resolution:       profile.Resolution,
+		ADFReversesStack: c.cfg.Scanner.ADFReversesStack,
+		SkipBlankPages:   c.skipBlank(profile),
+		Timeout:          c.cfg.Scanner.Timeout,
+	}
+	if profile.PageSize == "photo" && profile.WidthMm != nil && profile.HeightMm != nil {
+		req.WidthMm, req.HeightMm = *profile.WidthMm, *profile.HeightMm
+	}
+	c.screen = ScreenWorking
+	c.busy = BusyAppending
+	c.cancel = make(chan struct{})
+	cancelCh := c.cancel
+	c.mu.Unlock()
+	c.notify()
+
+	go c.runAppend(ctx, cancelCh, aj, appendID, req)
+	return nil
+}
+
+func (c *Controller) runAppend(ctx context.Context, cancelCh chan struct{}, aj *activeJob, appendID string, req scan.ScanRequest) {
+	scanCtx, stop := context.WithCancel(ctx)
+	defer stop()
+	go func() {
+		select {
+		case <-cancelCh:
+			stop()
+		case <-scanCtx.Done():
+		}
+	}()
+
+	res, err := c.deps.CaptureFor(c.cfg.Spool.Dir, appendID).Scan(scanCtx, req, c.promptHandler())
+	appendDir := spool.Root(c.cfg.Spool.Dir, appendID)
+	defer os.RemoveAll(appendDir)
+
+	c.mu.Lock()
+	if c.job != aj || c.screen != ScreenWorking {
+		c.mu.Unlock()
+		return
+	}
+	c.prompt = nil
+	c.cancel = nil
+	if err == nil && res != nil && len(res.Pages) > 0 {
+		c.mergeAppendLocked(aj, res.Pages, len(aj.pages))
+	}
+	// Cancel or an empty sheet: back to Check exactly as it was.
+	c.screen = ScreenCheck
+	c.busy = BusyNone
+	c.mu.Unlock()
+	c.notify()
+}
+
+// mergeAppendLocked rewrites the contiguous pages/ set: canonical pages
+// stay 001..N, appended pages become N+1.. (reading order).
+func (c *Controller) mergeAppendLocked(aj *activeJob, appended []string, base int) {
+	pagesDir := filepath.Join(aj.spoolDir, "pages")
+	// Rebuild the whole set from disk: canonical first, then appended.
+	var all [][]byte
+	canonical, err := spool.ListPages(aj.spoolDir)
+	if err == nil {
+		for i, p := range canonical {
+			if i >= base {
+				break
+			}
+			if b, err := os.ReadFile(p); err == nil {
+				all = append(all, b)
+			}
+		}
+	}
+	for _, p := range appended {
+		if b, err := os.ReadFile(p); err == nil {
+			all = append(all, b)
+		}
+	}
+	final := make([]string, 0, len(all))
+	for i, b := range all {
+		if err := spool.WritePage(aj.spoolDir, i+1, b); err == nil {
+			final = append(final, filepath.Join(pagesDir, fmt.Sprintf("%03d.png", i+1)))
+		}
+	}
+	// Trim stragglers beyond the new count.
+	if paths, err := spool.ListPages(aj.spoolDir); err == nil && len(paths) > len(final) {
+		for _, p := range paths[len(final):] {
+			os.Remove(p)
+		}
+	}
+	aj.pages = final
+	c.deps.Store.SetPageCount(contextOf(c), aj.id, len(final))
+}
+
+// DiscardJob is the Check screen's discard: terminal state, spool removed,
+// Ready (spec: "discarded is the person's choice").
+func (c *Controller) DiscardJob() error {
+	c.mu.Lock()
+	if c.job == nil || (c.screen != ScreenCheck && c.screen != ScreenWorking) {
+		c.mu.Unlock()
+		return errors.New("app: DiscardJob only from Check or Working")
+	}
+	aj := c.job
+	c.finishJobLocked(aj, jobs.Discarded)
+	c.removeSpoolLocked(aj)
+	c.job = nil
+	c.prompt = nil
+	if c.cancel != nil {
+		close(c.cancel)
+		c.cancel = nil
+	}
+	c.screen = ScreenReady
+	c.busy = BusyNone
+	c.mu.Unlock()
+	c.notify()
+	return nil
+}
+
+// --- Send ---------------------------------------------------------------
+
+// Send runs the pipeline and upload for the Check job (spec § How a scan
+// runs: processing → ready → uploading → uploaded/queued/failed, SQLite
+// written before each step). The panel shows Working (BusySending), then
+// Sent.
+func (c *Controller) Send(ctx context.Context) error {
+	c.mu.Lock()
+	if c.screen != ScreenCheck || c.job == nil {
+		c.mu.Unlock()
+		return errors.New("app: Send only from Check")
+	}
+	aj := c.job
+	c.screen = ScreenWorking
+	c.busy = BusySending
+	c.mu.Unlock()
+	c.notify()
+	go c.runSend(ctx, aj)
+	return nil
+}
+
+func (c *Controller) runSend(ctx context.Context, aj *activeJob) {
+	store := c.deps.Store
+
+	job, err := store.SetState(ctx, aj.id, jobs.Processing)
+	if err != nil {
+		c.sendFailed(aj, SentenceAssembleFailed, err)
+		return
+	}
+	skipped, err := c.deps.Processor.Process(ctx, aj.spoolDir, aj.pages, job.Profile, c.resolution(job.Profile))
+	for _, name := range skipped {
+		c.logf("warning", "stage_skipped: job %s: %s", short(aj.id), name)
+	}
+	if err != nil {
+		c.logf("error", "assemble_failed: job %s: %v", short(aj.id), err)
+		c.sendFailed(aj, SentenceAssembleFailed, err)
+		return
+	}
+	aj.pdfPath = filepath.Join(aj.spoolDir, "document.pdf")
+	if _, err := os.Stat(aj.pdfPath); err != nil {
+		c.sendFailed(aj, SentenceAssembleFailed, err)
+		return
+	}
+	if _, err := store.SetState(ctx, aj.id, jobs.Ready); err != nil {
+		c.sendFailed(aj, SentenceAssembleFailed, err)
+		return
+	}
+	if _, err := store.SetState(ctx, aj.id, jobs.Uploading); err != nil {
+		c.sendFailed(aj, SentenceAssembleFailed, err)
+		return
+	}
+
+	setTask := func(taskID string) {
+		if err := store.SetPaperlessTaskID(ctx, aj.id, taskID); err != nil {
+			c.logf("warning", "store task id job %s: %v", short(aj.id), err)
+		}
+	}
+	err = c.deps.Deliverer.Send(ctx, job, aj.pdfPath, setTask)
+	switch {
+	case err == nil:
+		if _, ferr := store.FinishJob(ctx, aj.id, jobs.Uploaded); ferr != nil {
+			c.logf("error", "finish uploaded job %s: %v", short(aj.id), ferr)
+		}
+		c.arriveSent(aj, SentenceSent, false)
+	case dest.IsQueue(err):
+		// queued replaces uploading; retry backoff is the store's (spec).
+		if _, merr := store.MarkRetry(ctx, aj.id, c.now()); merr != nil {
+			c.logf("error", "mark retry job %s: %v", short(aj.id), merr)
+		}
+		c.refreshQueue(ctx)
+		c.arriveSent(aj, SentenceQueued, false)
+	default:
+		c.logf("error", "upload_rejected: job %s: %v", short(aj.id), err)
+		if _, ferr := store.FinishJob(ctx, aj.id, jobs.Failed); ferr != nil {
+			c.logf("error", "finish failed job %s: %v", short(aj.id), ferr)
+		}
+		c.arriveSent(aj, dest.ReasonFor(err), true)
+	}
+}
+
+func (c *Controller) sendFailed(aj *activeJob, line string, cause error) {
+	if _, err := c.deps.Store.FinishJob(contextOf(c), aj.id, jobs.Failed); err != nil {
+		c.logf("warning", "finish job %s: %v", short(aj.id), err)
+	}
+	c.logf("error", "%s: job %s: %v", "assemble_failed", short(aj.id), cause)
+	c.arriveSent(aj, line, true)
+}
+
+// arriveSent parks a finished job on the Sent screen. The job leaves the
+// active set here: Sent is already past the job's point of care.
+func (c *Controller) arriveSent(aj *activeJob, line string, sticky bool) {
+	c.mu.Lock()
+	if c.job != aj || c.busy != BusySending {
+		c.mu.Unlock() // superseded
+		return
+	}
+	c.job = nil
+	c.screen = ScreenSent
+	c.busy = BusyNone
+	c.sent = sentState{line: line, sticky: sticky, until: c.now().Add(c.cfg.UI.ReturnHomeAfter)}
+	c.mu.Unlock()
+	c.notify()
+}
+
+// AckSent dismisses the Sent screen (auto-return timer or the person's
+// tap on a sticky failure).
+func (c *Controller) AckSent() {
+	c.mu.Lock()
+	if c.screen != ScreenSent {
+		c.mu.Unlock()
+		return
+	}
+	c.screen = ScreenReady
+	c.sent = sentState{}
+	c.mu.Unlock()
+	c.notify()
+}
+
+// Tick advances time-based panel behavior: the Sent screen auto-returns
+// after ui.return_home_after unless it is sticky. Call on a timer.
+func (c *Controller) Tick(now time.Time) {
+	c.mu.Lock()
+	changed := false
+	if c.screen == ScreenSent && !c.sent.sticky && !c.sent.until.IsZero() && !now.Before(c.sent.until) {
+		c.screen = ScreenReady
+		c.sent = sentState{}
+		changed = true
+	}
+	c.mu.Unlock()
+	if changed {
+		c.notify()
+	}
+}
+
+// ActiveJobID is the in-flight scan-path job id, or "" when the panel is
+// between jobs. Useful for logs and diagnostics; the panel never needs it.
+func (c *Controller) ActiveJobID() string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.job == nil {
+		return ""
+	}
+	return c.job.id
+}
+
+// --- Snapshot -----------------------------------------------------------
+
+// Snapshot returns the full panel state (value copy).
+func (c *Controller) Snapshot() Snapshot {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	s := Snapshot{
+		Screen:       c.screen,
+		SettingsOpen: c.settingsOpen,
+		Destinations: append([]string(nil), c.dests...),
+		Destination:  c.destName,
+		Profiles:     append([]string(nil), c.profs...),
+		Profile:      c.profName,
+		Sides:        c.sides,
+		Pages:        c.pagesIntent,
+		Scanner:      c.scanner,
+		QueueCount:   c.queueCount,
+		Busy:         c.busy,
+		ErrLine:      c.errLine,
+	}
+	s.ScanEnabled = c.scanner.Available && c.screen == ScreenReady
+	if !c.scanner.Available {
+		s.ScanReason = c.scanner.Reason
+		if s.ScanReason == "" {
+			s.ScanReason = SentenceScanNotInstalled
+		}
+	}
+	if c.prompt != nil {
+		s.Prompt = &Prompt{Kind: c.prompt.kind, Text: promptText(c.prompt.kind)}
+	}
+	if c.screen == ScreenCheck && c.job != nil {
+		for i, p := range c.job.pages {
+			s.CheckPages = append(s.CheckPages, CheckPage{Number: i + 1, Path: p})
+		}
+		s.Skipped = append([]string(nil), c.job.skipped...)
+		s.Marks = c.marksLocked()
+	}
+	if c.screen == ScreenReady {
+		s.Marks = c.marksLocked()
+	}
+	if c.screen == ScreenSent {
+		s.SentLine = c.sent.line
+		s.SentSticky = c.sent.sticky
+		s.SentUntil = c.sent.until
+	}
+	return s
+}
+
+func promptText(kind scan.PromptKind) string {
+	switch kind {
+	case scan.PromptFeederEmpty:
+		return SentenceFeederEmpty
+	case scan.PromptFlatbedFlip:
+		return SentenceFlatbedFlip
+	case scan.PromptFlatbedAddAnother:
+		return SentenceFlatbedAddMore
+	case scan.PromptFeederTurnOverStack:
+		return SentenceTurnStackOver
+	}
+	return ""
+}
+
+// marksLocked computes the active profile's stage marks with effective
+// values (profile override, else pipeline default — spec § Configuration)
+// and availability (text is unavailable without tesseract).
+func (c *Controller) marksLocked() StageMarks {
+	p := c.profile()
+	m := StageMarks{}
+	m.Deskew = tri(c.flagOr(p.Deskew, c.cfg.Pipeline.Deskew))
+	m.Sharpen = tri(c.flagOr(p.Sharpen, c.cfg.Pipeline.Sharpen))
+	if !c.ocrAvailable() {
+		m.Text = StageUnavailable
+		return m
+	}
+	switch c.modeOr(p.OCR, c.cfg.Pipeline.OCR) {
+	case config.OCROn:
+		m.Text = StageOn
+	case config.OCROff:
+		m.Text = StageOff
+	default: // auto: off for paperless, on for file/SFTP (spec § Local OCR)
+		m.Text = tri(c.autoOCR())
+	}
+	return m
+}
+
+func tri(on bool) TriState {
+	if on {
+		return StageOn
+	}
+	return StageOff
+}
+
+// autoOCR: auto means off for paperless, on for file/sftp when tesseract
+// exists (spec § Local OCR defaults to auto — resolved with the SELECTED
+// destination, not the job's).
+func (c *Controller) autoOCR() bool {
+	if !c.ocrAvailable() {
+		return false
+	}
+	for _, d := range c.cfg.Destinations {
+		if d.Name == c.destName {
+			return d.Type != config.DestinationPaperless
+		}
+	}
+	return false
+}
+
+// --- helpers -------------------------------------------------------------
+
+func (c *Controller) profile() *config.Profile { return c.prof[c.profName] }
+
+func (c *Controller) profileByName(name string) *config.Profile { return c.prof[name] }
+
+func (c *Controller) flagOr(v *bool, def bool) bool {
+	if v == nil {
+		return def
+	}
+	return *v
+}
+
+func (c *Controller) modeOr(v *config.OCRMode, def config.OCRMode) config.OCRMode {
+	if v == nil {
+		return def
+	}
+	return *v
+}
+
+func (c *Controller) skipBlank(p *config.Profile) bool {
+	if p.SkipBlankPages != nil {
+		return *p.SkipBlankPages
+	}
+	return c.cfg.Pipeline.SkipBlankPages
+}
+
+func (c *Controller) resolution(profileName string) int {
+	if p := c.profileByName(profileName); p != nil && p.Resolution > 0 {
+		return p.Resolution
+	}
+	return 300
+}
+
+// ocrAvailable resolves the nil-means-available convention.
+func (c *Controller) ocrAvailable() bool {
+	return c.deps.OCRAvailable == nil || c.deps.OCRAvailable()
+}
+
+func (c *Controller) destinationLocked() (config.Destination, error) {
+	for _, d := range c.cfg.Destinations {
+		if d.Name == c.destName {
+			return d, nil
+		}
+	}
+	return config.Destination{}, fmt.Errorf("app: destination %q vanished", c.destName)
+}
+
+func (c *Controller) finishJobLocked(aj *activeJob, state jobs.State) {
+	if _, err := c.deps.Store.FinishJob(contextOf(c), aj.id, state); err != nil {
+		c.logf("warning", "finish %s job %s: %v", state, short(aj.id), err)
+	}
+}
+
+func (c *Controller) removeSpoolLocked(aj *activeJob) {
+	if err := spool.Remove(aj.spoolDir); err != nil {
+		c.logf("warning", "remove spool %s: %v", aj.spoolDir, err)
+	}
+}
+
+func (c *Controller) refreshQueue(ctx context.Context) {
+	n, err := c.deps.Store.QueueCount(ctx)
+	if err != nil {
+		c.logf("warning", "queue count: %v", err)
+		return
+	}
+	c.mu.Lock()
+	c.queueCount = n
+	c.mu.Unlock()
+	c.notify()
+}
+
+func (c *Controller) logf(level, format string, args ...any) {
+	if c.deps.Log != nil {
+		c.deps.Log(level, fmt.Sprintf(format, args...))
+	}
+}
+
+func (c *Controller) notify() {
+	if c.deps.Notify != nil {
+		c.deps.Notify()
+	}
+}
+
+func contains(list []string, s string) bool {
+	for _, v := range list {
+		if v == s {
+			return true
+		}
+	}
+	return false
+}
+
+func isCancelled(err error) bool {
+	return errors.Is(err, scan.ErrCancelled) || errors.Is(err, context.Canceled)
+}
+
+func short(id string) string {
+	if len(id) > 8 {
+		return id[:8]
+	}
+	return id
+}
+
+// relPaths maps kept page bytes back to canonical spool paths (used after
+// rewrites; the count drives numbering).
+func relPaths(spoolDir string, _ [][]byte, n int) []string {
+	pagesDir := filepath.Join(spoolDir, "pages")
+	out := make([]string, n)
+	for i := range out {
+		out[i] = filepath.Join(pagesDir, fmt.Sprintf("%03d.png", i+1))
+	}
+	return out
+}

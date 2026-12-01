@@ -151,7 +151,6 @@ func TestSetStateRejectsInvalid(t *testing.T) {
 		{Ready, "captured must go through processing"},
 		{Uploaded, "captured cannot jump to uploaded"},
 		{Queued, "captured cannot jump to queued"},
-		{Failed, "captured cannot fail directly"},
 	} {
 		if _, err := s.SetState(ctx, j.ID, tc.to); err == nil {
 			t.Errorf("SetState(%s): expected error (%s)", tc.to, tc.why)
@@ -175,16 +174,20 @@ func TestStateMachineTable(t *testing.T) {
 		{Captured, Processing, true},
 		{Captured, Ready, false},
 		{Captured, Uploading, false},
-		{Captured, Failed, false},
+		// A non-retryable error fails a job from any non-terminal state
+		// (spec § How a scan runs; spool_full proves pre-upload failures
+		// exist).
+		{Captured, Failed, true},
 		{Captured, Queued, false},
 		{Captured, Discarded, true},
 		{Captured, Captured, true},
 		{Processing, Ready, true},
 		{Processing, Processing, true},
+		{Processing, Failed, true},
 		{Processing, Uploading, false},
 		{Processing, Discarded, true},
 		{Ready, Uploading, true},
-		{Ready, Failed, false},
+		{Ready, Failed, true},
 		{Ready, Discarded, true},
 		{Uploading, Uploaded, true},
 		{Uploading, Queued, true},

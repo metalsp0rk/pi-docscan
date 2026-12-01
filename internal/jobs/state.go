@@ -27,10 +27,16 @@ const (
 // is not in it: the person may discard from any non-terminal state, which
 // CanTransition handles as a rule of its own. Terminal states are absent:
 // nothing follows them.
+//
+// Failed is reachable from every non-terminal state: the spec reserves it
+// for "errors that a retry will not fix" (§ How a scan runs) without
+// limiting it to the upload phase, and its own error codes prove the
+// earlier phases can fail too (spool_full is listed in § Errors the person
+// sees as a stable internal code).
 var transitions = map[State][]State{
-	Captured:   {Processing},
-	Processing: {Ready},
-	Ready:      {Uploading},
+	Captured:   {Processing, Failed},
+	Processing: {Ready, Failed},
+	Ready:      {Uploading, Failed},
 	Uploading:  {Uploaded, Queued, Failed},
 	Queued:     {Uploading, Failed},
 }
