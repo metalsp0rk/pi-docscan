@@ -1,0 +1,69 @@
+# Spec § Build and install: the final binary is built twice per arch —
+# once against glibc, once against musl. Containers here are build tools
+# only; the appliance never runs in one and no container image is shipped.
+name: Build matrix
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+jobs:
+  matrix:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: amd64-glibc
+            artifact: docscan-linux-amd64-glibc
+          - target: arm64-glibc
+            artifact: docscan-linux-arm64-glibc
+          - target: amd64-musl
+            artifact: docscan-linux-amd64-musl
+          - target: arm64-musl
+            artifact: docscan-linux-arm64-musl
+    steps:
+      - uses: actions/checkout@v4
+      - name: qemu for arm64 targets
+        if: contains(matrix.target, 'arm64')
+        uses: docker/setup-qemu-action@v3
+        with:
+          platforms: arm64
+      - name: build
+        env:
+          TARGET: ${{ matrix.target }}
+          FORCE: "1"
+          VERSION: ${{ github.ref_name }}
+        run: ./scripts/build-matrix.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.artifact }}
+          path: dist/bin/docscan-*
+          if-no-files-found: error
+
+  package:
+    needs: matrix
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: docscan-linux-*
+          path: dist/bin
+          merge-multiple: true
+      - name: tarballs
+        env:
+          VERSION: ${{ github.ref_name }}
+        run: |
+          chmod +x dist/bin/docscan-*
+          ./scripts/package.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tarballs
+          path: dist/*.tar.gz dist/SHA256SUMS

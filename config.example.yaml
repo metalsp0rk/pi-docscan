@@ -1,0 +1,76 @@
+# docscan sample configuration — no secrets in this file, ever. It names
+# environment variables; their values live in /etc/docscan/environment
+# (mode 0600, docscan-owned). Spec § Configuration.
+
+scanner:
+  device: auto            # auto-detect with `scanimage -L`; or a SANE name
+  timeout: 120s           # bounds one silent scanimage invocation
+  adf_reverses_stack: false
+
+pipeline:                 # defaults; profiles override
+  deskew: true
+  sharpen: false
+  ocr: auto               # on | off | auto (auto: paperless destinations only)
+  ocr_language: eng
+  skip_blank_pages: false # duplex blank-skip stays off until proven (spec § Deferred)
+
+profiles:
+  - name: Letter
+    page_size: letter     # letter|legal|a4|a5|receipt|auto|photo
+    mode: gray            # color|gray|lineart
+    resolution: 300       # 200|300|600
+  - name: Receipt
+    page_size: receipt
+    mode: gray
+    resolution: 200
+    ocr: "on"
+  - name: Photo
+    page_size: photo      # photo wants explicit dimensions
+    width_mm: 105
+    height_mm: 148
+    mode: color
+    resolution: 300
+    deskew: false
+
+destinations:
+  - name: Paperless
+    type: paperless
+    base_url: https://paperless.example:8000
+    # The token comes from the environment variable DOCSCAN_PAPERLESS_TOKEN.
+    title: "{date} {profile}"
+    tags: []              # paperless tag ids
+    # correspondent: 1
+    # document_type: 1
+    # storage_path: 1
+    # tls_insecure: false # never outside a lab with self-signed TLS
+  - name: Share
+    type: path
+    # Placeholders: {date} {time} {profile} {job} {name}. The write is
+    # atomic and queue-not-fail: an unreachable share parks the job.
+    path: /mnt/scan-share/scans/{date}/{name}
+  - name: Vault
+    type: sftp
+    host: vault.example
+    port: 22
+    user: scans
+    key_path: /etc/docscan/id_ed25519       # the KEY itself is on disk, 0600
+    # password_env: DOCSCAN_SFTP_PASSWORD   # names only, never values
+    # passphrase_env: DOCSCAN_SFTP_PASSPHRASE
+    known_hosts: /etc/docscan/known_hosts   # pinned host keys (spec § Security)
+    path: uploads/{date}/{name}
+
+spool:
+  dir: /var/spool/docscan
+  retain_after_success: 24h   # keep the last sent PDF briefly for inspection
+
+ui:
+  default_profile: Letter
+  default_destination: Paperless
+  return_home_after: 5s       # Sent screen auto-return
+
+state:
+  db: /var/lib/docscan/state.db
+
+# display:                    # optional; defaults to the 800×480 reference
+#   width: 800
+#   height: 480

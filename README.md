@@ -33,6 +33,27 @@ go build -o /tmp/docscan ./cmd/docscan
   the appliance itself runs fullscreen under cage (the default).
 - `SIGTERM`/Ctrl-C closes the window and exits cleanly.
 
+## Build and package
+
+The v1 acceptance matrix is four binaries: glibc and musl, each for
+amd64 and arm64 (spec § Build and install — Gio links the distro libc, so
+Alpine and Ubuntu are two builds). `make` drives it in containers so any
+dev box produces the same bytes CI does:
+
+```
+make test       # the CI gates, locally
+make matrix     # dist/bin/docscan-{amd64,arm64}-{glibc,musl}
+make package    # + tarballs with init scripts, sample config, font; SHA256SUMS
+```
+
+Docker (with qemu for arm64: `docker run --privileged --rm
+tonistiigi/binfmt --install arm64`) is the only extra requirement; it is a
+build tool — nothing ships a container image. musl builds are Wayland-only
+(`-tags nox11`): Alpine has no x11-xcb dev package, and the appliance is
+Wayland under cage. Distro runtime packages (never vendored): `cage`,
+`seatd`, Wayland/Mesa GLES, `sane-backends`; optional `tesseract` +
+language data, `cifs-utils`/`nfs-utils`.
+
 ## Running as an appliance service
 
 `init/` holds the service files (spec § Display and service): a systemd
