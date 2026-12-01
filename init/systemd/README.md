@@ -1,5 +1,9 @@
 # systemd units
 
-Units for running `docscan` as an appliance service on systemd distros
-(Ubuntu and friends). Tracked in issue #16; the normative listing is
-`docs/specification.md` § Display and service.
+`docscan.service` is the spec's listing (§ Display and service): seatd
+first, drop to the `docscan` user before cage opens the display,
+`EnvironmentFile=/etc/docscan/environment` for secrets, restart on failure
+with a 30s stop window. `docscan-mount.service` is the optional oneshot
+over `/etc/docscan/fstab.docscan` (see `init/fstab.docscan.example`);
+shares in `/etc/fstab` need no helper. Enable: `systemctl enable --now
+seatd docscan`, plus `docscan-mount` if you use it.
