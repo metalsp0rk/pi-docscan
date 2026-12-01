@@ -14,11 +14,13 @@ const (
 	pad   unit.Dp = 12
 	scanW unit.Dp = 260 // Scan is "larger than 64" by a wide margin
 
-	// sizePerRow/sizeRowsMax bound the page-size chip block: two rows of
-	// four chips fit the 800×480 panel beside the action column (issue
-	// #52). More than 8 configured sizes is a config smell; the extras
-	// stay reachable in Settings' profile editor.
-	sizePerRow  = 4
+	// sizePerRow/sizeRowsMax bound the page-size chip block: a tidy 3×2
+	// grid fits the 800×480 panel beside the action column (issue #52,
+	// grid shape per the owner's walk-through). Cells are grid-wide even
+	// on a short row, so one last chip never stretches across the panel.
+	// More than 6 configured sizes is a config smell; the extras stay
+	// reachable in Settings' profile editor.
+	sizePerRow  = 3
 	sizeRowsMax = 2
 )
 
@@ -134,6 +136,29 @@ func (a *App) sizeChips(th *material.Theme, pst *readyState, gtx layout.Context,
 				}
 			}
 			pst.sizeRows[r].disable = busy
+			// Fix the cell width to the FULL grid width divided by
+			// sizePerRow, then pad the row's remainder with empty
+			// space: a 4-chip grid's last row of 1 must not stretch
+			// that one chip across the whole panel.
+			full := gtx.Constraints.Max.X
+			if full > 0 {
+				cell := gtx
+				cell.Constraints.Max.X = full * len(opts) / sizePerRow
+				d, i := pst.sizeRows[r].layout(th, cell, opts, current)
+				if len(opts) < sizePerRow && full > d.Size.X {
+					tail := layout.Flex{Axis: layout.Horizontal}
+					d = tail.Layout(gtx,
+						layout.Rigid(func(gtx layout.Context) layout.Dimensions { return d }),
+						layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+							return layout.Dimensions{}
+						}),
+					)
+				}
+				if i >= 0 {
+					_ = a.ctrl.SelectPageSize(shown[lo+i].Size)
+				}
+				return d
+			}
 			d, i := pst.sizeRows[r].layout(th, gtx, opts, current)
 			if i >= 0 {
 				_ = a.ctrl.SelectPageSize(shown[lo+i].Size)
