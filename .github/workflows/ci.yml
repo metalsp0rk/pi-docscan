@@ -36,6 +36,10 @@ jobs:
           CGO_ENABLED=0 go build $pkgs
           CGO_ENABLED=0 go test $pkgs
 
+      # Spec § Code shape → Tests: per-package coverage floors (issue #18).
+      - name: coverage gate
+        run: ./scripts/coverage.sh
+
       # Gio's documented Ubuntu dependencies (gioui.org/doc/install/linux).
       - name: cgo dependencies for the panel
         run: |

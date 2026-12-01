@@ -1,0 +1,14 @@
+{
+  "count": 1,
+  "results": [
+    {
+      "task_id": "550e8400-e29b-41d4-a716-446655440000",
+      "status": "FAILURE",
+      "result_data": {
+        "error_type": "ConsumeFileError",
+        "error_message": "PDF is broken"
+      },
+      "failed_states": ["consumer-handshake", "ocr"]
+    }
+  ]
+}

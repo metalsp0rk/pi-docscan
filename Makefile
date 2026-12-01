@@ -2,6 +2,7 @@
 #
 #   make build            host development build (cgo, your libc)
 #   make test             the CI gates, locally
+#   make coverage         the spec's per-package coverage floors (issue #18)
 #   make matrix           the four acceptance builds, in containers
 #   make package          matrix + tarballs + SHA256SUMS under dist/
 #
@@ -15,7 +16,7 @@ VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
 LDFLAGS := -X main.version=$(VERSION)
 DIST    := dist
 
-.PHONY: build test matrix package clean
+.PHONY: build test coverage matrix package clean
 
 build:
 	CGO_ENABLED=1 $(GO) build -trimpath -ldflags '$(LDFLAGS)' -o bin/docscan ./cmd/docscan
@@ -31,6 +32,9 @@ test:
 
 matrix:
 	VERSION=$(VERSION) ./scripts/build-matrix.sh
+
+coverage:
+	./scripts/coverage.sh
 
 package: matrix
 	VERSION=$(VERSION) ./scripts/package.sh

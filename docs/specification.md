@@ -640,7 +640,9 @@ Test behavior, not Gio's drawing. Arrange, act, assert. No test depends on anoth
 | paperless request construction, task-status interpretation, scanimage `-A` parsing | 90%+ of the public functions | Fixtures checked into `testdata/`. Assert the multipart field names, the `Token` header, the version header, and the trailing slash. |
 | Deskew and sharpen | 90%+ | Small generated images. Assert "straightened" and "unchanged when unsure," not pixel-identical output across library upgrades. |
 | Helpers | 80%+ | |
-| Gio widgets, cage, seatd, real `scanimage`, real paperless | Not tested here | A manual checklist in the install notes, when those exist. |
+| Gio widgets, cage, seatd, real `scanimage`, real paperless | Not tested here | A manual checklist in the install notes, when those exist |
+
+The bars are a CI gate: a script runs the cgo-free packages with coverage and fails below a per-package floor recorded in that script. Raising a floor is routine; lowering one needs an argument in the pull request. The panel package runs its own tests under `CGO_ENABLED=1` (it is the cgo boundary), but Gio drawing stays unmeasured on purpose — the floors cover the core, which is where the behavior lives. `go test` for the core runs with `CGO_ENABLED=0`, which is only possible because nothing outside the UI package touches cgo (that is the cgo-boundary CI job's whole job).
 
 A headless subcommand, `docscan --once`, runs one job from a directory of images or from a fixture scanner and exits. That is the integration hook. It is not required for the panel to be real, and it must use the same controller as the panel.
 
