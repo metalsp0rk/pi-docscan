@@ -1,0 +1,12 @@
+Available options for the `EPSON DS-RX1' device:
+
+  Source: 'Flatbed' 'Feeder' 'ADF Duplex' 'Transparency Unit'
+  Resolution: '75' '150' '300' '600' '1200' (75..1200 in steps of 75)
+  Mode: 'Lineart' 'Gray' 'Color'
+  Threshold: '0' '128' '255' (0..255 in steps of 1)
+  ADF Duplex: 'yes'
+  Automatic Document Feeder: 'yes'
+  Button 1 Program: 'scan;pdf;stop'
+  Group: 'Geometry' 'Quality'
+  Page size: 'A4' 'Letter' 'Legal Landscape' 'Photo 4x6'
+  Geometry: low 0.000x0.000mm high 215.900x297.000mm

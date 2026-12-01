@@ -1,0 +1,6 @@
+  Device: 'HP5590' is a flatbed scanner
+  Source: 'Flatbed' 'ADF'
+  Resolution: '75' '150' '300' '1200'
+  Mode: 'Lineart' 'Gray' 'Color'
+  Page Size: 'Letter' 'A4' 'Photo 4x6'
+  Geometry: low 0.0x0.0in high 8.5x11.0in

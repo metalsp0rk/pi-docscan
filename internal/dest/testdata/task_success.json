@@ -1,0 +1,11 @@
+{
+  "count": 1,
+  "results": [
+    {
+      "task_id": "550e8400-e29b-41d4-a716-446655440000",
+      "status": "SUCCESS",
+      "result_data": {"document_id": 4212},
+      "failed_states": ["start-consume", "consumer-handshake", "document-create"]
+    }
+  ]
+}

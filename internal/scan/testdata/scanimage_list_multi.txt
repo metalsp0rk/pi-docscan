@@ -1,0 +1,9 @@
+scanimage: loaded 4 devices
+device `epson2:libusb:001:003' is a Epson 1200UA flatbed scanner
+device 'CANON MF645C' is a multifunction device with scanner
+device "HP Officejet Pro" is a network scanner (hpaio)
+device `EPSON' is an ADF scanner
+device `EPSON' is the same scanner again
+device `broken quoting is no device
+   device   `SPACED   NAME   ' is padded
+nothing to see here

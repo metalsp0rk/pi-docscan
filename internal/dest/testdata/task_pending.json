@@ -1,0 +1,17 @@
+{
+  "count": 1,
+  "page_size": 25,
+  "all_versions": {
+    "0": "f903d15f8ca042e08b578c9f1e2c5e1e"
+  },
+  "results": [
+    {
+      "task_id": "550e8400-e29b-41d4-a716-446655440000",
+      "task_date": "2026-12-01T09:07:07.123456+00:00",
+      "status": "PENDING",
+      "result_data": null,
+      "failed_states": null,
+      "expected_files": ["/tmp/paperless-consume/2026-12-01-090705-Letter-550e8400.pdf"]
+    }
+  ]
+}

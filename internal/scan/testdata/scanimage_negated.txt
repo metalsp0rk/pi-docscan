@@ -1,0 +1,9 @@
+  Device: 'FLATBEDONLY' is a flatbed scanner
+  Source: 'Flatbed'
+  Resolution: '300' '600'
+  Mode: 'Gray' 'Color'
+  ADF Duplex: 'no'
+  Duplex Available: 'false'
+  Automatic Document Feeder: 'off'
+  Feeder Installed: '0'
+  Geometry: low 0x0mm high 216x297mm
