@@ -50,7 +50,7 @@ func paintBehind(gtx layout.Context, col color.NRGBA, radius int, w layout.Widge
 		Rect: image.Rectangle{Max: size},
 		NW:   radius, NE: radius, SW: radius, SE: radius,
 	}.Push(gtx.Ops).Pop()
-	paint.ColorOp{Color: col}.Add(gtx.Ops)
+	paint.Fill(gtx.Ops, col)
 	call.Add(gtx.Ops)
 	if dims.Size.X < size.X {
 		dims.Size.X = size.X

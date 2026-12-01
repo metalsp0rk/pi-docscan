@@ -2,6 +2,7 @@ package ui
 
 import (
 	"context"
+	"image"
 	"sync"
 	"time"
 
@@ -9,6 +10,8 @@ import (
 	"gioui.org/io/system"
 	"gioui.org/layout"
 	"gioui.org/op"
+	"gioui.org/op/clip"
+	"gioui.org/op/paint"
 	"gioui.org/unit"
 	"gioui.org/widget"
 	"gioui.org/widget/material"
@@ -135,20 +138,48 @@ func (a *App) tick(done <-chan struct{}) {
 // render paints exactly one screen from one Snapshot. Screens keep no
 // domain state between frames; the widget-state struct only reuses
 // clickables and caches.
+//
+// The window itself must be painted every frame, here and nowhere else:
+// Gio's surface is transparent where unpainted, and compositors show
+// that as white. Two Gio v0.10 traps made the whole panel white on real
+// hardware while every headless test stayed green: nothing ever filled
+// the window (th.Bg is only the widget palette), and paint.ColorOp.Add
+// alone records paint *content* without drawing — the draw is a separate
+// PaintOp, so solid fills must use paint.Fill/FillShape. The pixel test
+// in render_pixels_test.go renders a real GPU frame and fails if either
+// trap returns.
 func (a *App) render(th *material.Theme, st *panelState, gtx layout.Context) {
 	snap := a.ctrl.Snapshot()
-	switch {
-	case snap.SettingsOpen:
-		a.layoutSettings(th, st, gtx, snap)
-	case snap.Screen == app.ScreenWorking:
-		a.layoutWorking(th, st, gtx, snap)
-	case snap.Screen == app.ScreenCheck:
-		a.layoutCheck(th, st, gtx, snap)
-	case snap.Screen == app.ScreenSent:
-		a.layoutSent(th, st, gtx, snap)
-	default:
-		a.layoutReady(th, st, gtx, snap)
+	screen := func(gtx layout.Context) layout.Dimensions {
+		switch {
+		case snap.SettingsOpen:
+			a.layoutSettings(th, st, gtx, snap)
+		case snap.Screen == app.ScreenWorking:
+			a.layoutWorking(th, st, gtx, snap)
+		case snap.Screen == app.ScreenCheck:
+			a.layoutCheck(th, st, gtx, snap)
+		case snap.Screen == app.ScreenSent:
+			a.layoutSent(th, st, gtx, snap)
+		default:
+			a.layoutReady(th, st, gtx, snap)
+		}
+		return layout.Dimensions{}
 	}
+	// Fill the whole window before anything else: paint at the root with
+	// the frame's Max constraints (the surface size), then lay the screen
+	// on top.
+	paintWindowBackground(gtx)
+	screen(gtx)
+}
+
+// paintWindowBackground paints the bg token over the frame's full extent.
+// It is the whole of the window-background contract (see render), so the
+// pixel test can exercise it without a window.
+func paintWindowBackground(gtx layout.Context) {
+	fill := clip.RRect{Rect: image.Rectangle{Max: gtx.Constraints.Max}}.
+		Push(gtx.Ops)
+	paint.Fill(gtx.Ops, T.bg)
+	fill.Pop()
 }
 
 // panelState is the widget state reused across frames.
