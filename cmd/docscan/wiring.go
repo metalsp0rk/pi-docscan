@@ -265,7 +265,7 @@ func (d *deliverer) Send(ctx context.Context, job jobs.Job, pdfPath string, save
 		if err != nil {
 			return dest.NewTerminalError("The document could not be sent.", err)
 		}
-		return dest.SendPath(ctx, dest.PathDelivery{Template: tpl, Ctx: dctx}, pdfPath)
+		return dest.SendPath(ctx, dest.PathDelivery{Template: tpl, Ctx: dctx, RequireMount: snap.RequireMount}, pdfPath)
 
 	case config.DestinationSFTP:
 		tpl, err := dest.ParseTemplate(dest.TemplatePath, snap.Path)

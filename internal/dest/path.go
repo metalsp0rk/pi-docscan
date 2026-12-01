@@ -3,8 +3,10 @@ package dest
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path"
+	"strings"
 	"syscall"
 )
 
@@ -30,6 +32,75 @@ const queueReason = "Saved on this device. It will send when it can."
 type PathDelivery struct {
 	Template Template // parsed path template (config key `path`), e.g. "/mnt/scans/{date}/{name}"
 	Ctx      Context  // per-job values
+
+	// RequireMount (config key `require_mount`, default true) refuses to
+	// write when the destination's static root is not an actual mountpoint
+	// (issue #32): an unmounted /mnt/scans is just a directory on internal
+	// storage, and MkdirAll there would silently land documents on the
+	// wrong disk. Set false only for intentional bind mounts.
+	RequireMount bool
+}
+
+// mountRoot returns the destination's static root — the template text
+// before its first placeholder, cut back to the last complete path element
+// — or "" when nothing checkable is left (a relative or placeholder-first
+// template). Checking this ancestor proves the mount the deeper,
+// placeholder-built folders live on. Pure, so unit-tested directly.
+func mountRoot(t Template) string {
+	raw := t.Raw()
+	lit := raw
+	if i := strings.IndexByte(raw, '{'); i >= 0 {
+		lit = raw[:i]
+	}
+	if j := strings.LastIndexByte(lit, '/'); j >= 0 {
+		lit = lit[:j]
+	} else {
+		return ""
+	}
+	if lit == "" { // template lived directly under "/"
+		return "/"
+	}
+	return lit
+}
+
+// mountedReport is the answer plus the errno for the log line; the panel
+// only ever sees the retry sentence (spec § Display).
+type mountedReport struct {
+	Mounted bool
+	Err     error
+}
+
+// mounted reports whether dir is the top of an actual filesystem mount:
+// its st_dev differs from its parent's, or statfs reports a different fsid
+// (issue #32 — an empty mountpoint shares both with its parent because it
+// IS the parent's filesystem). Any stat failure counts as not mounted: a
+// vanished or not-yet-present root is exactly the state the guard protects
+// against, and "share temporarily down" is a queue verdict by spec.
+func mounted(dir string) mountedReport {
+	if dir == "/" { // the root filesystem is always mounted
+		return mountedReport{Mounted: true}
+	}
+	var dirSt, parSt syscall.Stat_t
+	if err := syscall.Stat(dir, &dirSt); err != nil {
+		return mountedReport{Err: err}
+	}
+	if err := syscall.Stat(path.Dir(dir), &parSt); err != nil {
+		return mountedReport{Err: err}
+	}
+	if dirSt.Dev != parSt.Dev {
+		return mountedReport{Mounted: true}
+	}
+	var dirSfs, parSfs syscall.Statfs_t
+	if err := syscall.Statfs(dir, &dirSfs); err != nil {
+		return mountedReport{Err: err}
+	}
+	if err := syscall.Statfs(path.Dir(dir), &parSfs); err != nil {
+		return mountedReport{Err: err}
+	}
+	if dirSfs.Fsid != parSfs.Fsid {
+		return mountedReport{Mounted: true}
+	}
+	return mountedReport{}
 }
 
 // SendPath copies the finished PDF (pdfPath in the local spool; the spool
@@ -52,6 +123,22 @@ func SendPath(ctx context.Context, d PathDelivery, pdfPath string) error {
 	}
 	if err := ctx.Err(); err != nil {
 		return err
+	}
+	// The mountpoint guard (issue #32): write nothing when the static root
+	// is not a mount. An empty mountpoint would otherwise take MkdirAll's
+	// word and land the PDF on internal storage — silently the wrong disk.
+	// Queue, don't fail: the operator's mount command may simply be late
+	// (spec § Destinations → path: "the mount must already be present").
+	if d.RequireMount {
+		if root := mountRoot(d.Template); root != "" {
+			if rep := mounted(root); !rep.Mounted {
+				cause := rep.Err
+				if cause == nil {
+					cause = fmt.Errorf("%s: %w", root, syscall.ENODEV)
+				}
+				return &QueueError{Reason: queueReason, Err: cause}
+			}
+		}
 	}
 	// The local spool read is copied whole first so a missing or unreadable
 	// source fails the job outright (terminal) before anything is touched

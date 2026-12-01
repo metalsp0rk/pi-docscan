@@ -195,6 +195,7 @@ func validatePaperless(raw rawDestination, idx int, name string, errs *[]FieldEr
 	rejectIfRawNameSet(errs, field, "passphrase_env", raw.PassphraseEnv)
 	rejectIfRawNameSet(errs, field, "path", raw.Path)
 	rejectIfRawNameSet(errs, field, "known_hosts", raw.KnownHosts)
+	rejectIfRawNameSet(errs, field, "require_mount", raw.RequireMount)
 
 	d.BaseURL, d.Tags = validateBaseURLAndTags(raw, field, errs)
 	d.Correspondent = raw.Correspondent
@@ -302,6 +303,7 @@ func validateSFTP(raw rawDestination, idx int, name string, errs *[]FieldError) 
 	rejectIfRawNameSet(errs, field, "tls_insecure", raw.TLSInsecure)
 	rejectIfRawNameSet(errs, field, "custom_fields", raw.CustomFields)
 	rejectIfRawNameSet(errs, field, "archive_serial_number", raw.ArchiveSerialNumber)
+	rejectIfRawNameSet(errs, field, "require_mount", raw.RequireMount)
 
 	d.Host, d.Port, d.User = sftpIdentity(raw, field, errs)
 	d.KeyPath, d.PasswordEnv, d.PassphraseEnv, d.Path, d.KnownHosts = sftpOptional(raw, field, errs)
@@ -334,6 +336,9 @@ func validatePathDest(raw rawDestination, idx int, name string, errs *[]FieldErr
 	} else {
 		d.Path = validatePathTemplate(errs, field+".path", strings.TrimSpace(*raw.Path))
 	}
+	// The mountpoint guard is on unless the operator explicitly turns it
+	// off for a bind mount (issue #32).
+	d.RequireMount = raw.RequireMount == nil || *raw.RequireMount
 	return d
 }
 

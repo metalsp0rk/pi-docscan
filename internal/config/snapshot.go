@@ -39,6 +39,11 @@ type snapshotDest struct {
 
 	// path + sftp
 	Path string `json:"path,omitempty"`
+
+	// path only. A pointer so snapshots written before the guard existed
+	// (field absent) keep the guard on, the spec-default behavior
+	// (issue #32).
+	RequireMount *bool `json:"require_mount,omitempty"`
 }
 
 // Snapshot serializes the destination for jobs.Spec.DestinationSnapshot.
@@ -72,6 +77,10 @@ func (d Destination) Snapshot() (string, error) {
 		PassphraseEnv:       d.PassphraseEnv,
 		KnownHosts:          d.KnownHosts,
 		Path:                d.Path,
+	}
+	if d.Type == DestinationPath {
+		rm := d.RequireMount
+		s.RequireMount = &rm
 	}
 	data, err := json.Marshal(s)
 	if err != nil {
@@ -118,5 +127,7 @@ func ParseDestinationSnapshot(raw string) (Destination, error) {
 		PassphraseEnv:       s.PassphraseEnv,
 		KnownHosts:          s.KnownHosts,
 		Path:                s.Path,
+		// Absent on pre-guard snapshots: the guard on, its default (issue #32).
+		RequireMount: dtype == DestinationPath && (s.RequireMount == nil || *s.RequireMount),
 	}, nil
 }
