@@ -64,6 +64,9 @@ open issue with the `documentation` label.
 - The limit is on **concurrency**: never run more than **2 subagents
   simultaneously**. For larger workloads, process in sequential batches of
   ≤2 — launch the next batch only when the current one finishes.
+- **CoderAgent rule**: any time a CoderAgent is used, shell commands are
+  disallowed — do not attempt to invoke shell commands or shell access
+  with CoderAgent and inform CoderAgent subagents of this limitation.
 
 ## Current status
 
