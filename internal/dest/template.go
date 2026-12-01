@@ -29,8 +29,8 @@ func placeholders(kind TemplateKind) []string {
 }
 
 // Placeholders returns the allowed placeholder names for a template kind, in
-// a stable order. It returns nil for an unknown kind. Resolution and
-// path-containment enforcement are issue #12; this package only validates.
+// a stable order. It returns nil for an unknown kind. Rendering and
+// path-containment enforcement live in render.go.
 func Placeholders(kind TemplateKind) []string {
 	return append([]string(nil), placeholders(kind)...)
 }
