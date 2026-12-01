@@ -2,7 +2,6 @@ package ui
 
 import (
 	"image"
-	"image/color"
 	"image/draw"
 	"image/png"
 	"os"
@@ -105,7 +104,7 @@ func scaleFit(src image.Image, box image.Point) *image.RGBA {
 	return dst
 }
 
-var placeholderColor = color.NRGBA{R: 0x3a, G: 0x3a, B: 0x3a, A: 0xff}
+var placeholderColor = T.placeholder
 
 func placeholder(box image.Point) *image.RGBA {
 	w, h := box.X/2, box.Y*3/4

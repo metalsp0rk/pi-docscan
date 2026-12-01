@@ -654,7 +654,7 @@ A headless subcommand, `docscan --once`, runs one job from a directory of images
 - paperless metadata is whatever the destination was configured with. The panel does not ask for tags per scan in v1.
 - OCR quality is Tesseract's, for the configured language only.
 - A share that is not mounted looks like a destination that is temporarily down. The program will not mount it itself from the panel.
-- Visual design is unset. Do not treat the absence of colors in this document as permission to invent a theme in the first UI commit. Leave theme tokens (background, surface, text, primary, danger) in one place and wait.
+- Visual design is a token pass, not a per-screen invention. The theme lives in one token set (background, surface, primary/on-primary, text, faint, danger, ok, placeholder) in `internal/ui/theme.go`; the current palette is Tokyo Night, chosen on real hardware. No screen hardcodes a color; a redesign changes the token file only.
 
 ## Deferred
 
