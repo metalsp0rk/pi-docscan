@@ -1,0 +1,160 @@
+package app
+
+import (
+	"context"
+	"errors"
+	"fmt"
+
+	"github.com/metalsp0rk/pi-docscan/internal/config"
+)
+
+// Settings is the gear on Ready, not a fifth scan-path mode (spec § The
+// panel → Settings): it edits choices among things that already exist.
+// Edits are runtime state for the session; creating destinations,
+// profiles, or passwords stays YAML in v1 and is never offered here.
+
+// OpenSettings shows the gear screen. Scanning from Settings is refused
+// (PressScan requires Ready), so no keyboard or list can leak onto the
+// scan path.
+func (c *Controller) OpenSettings() {
+	c.mu.Lock()
+	c.settingsOpen = true
+	c.mu.Unlock()
+	c.notify()
+}
+
+// CloseSettings returns to Ready.
+func (c *Controller) CloseSettings() {
+	c.mu.Lock()
+	c.settingsOpen = false
+	c.mu.Unlock()
+	c.notify()
+}
+
+// SetDefaultDestination changes the session default (and the current
+// selection when the scan path is idle).
+func (c *Controller) SetDefaultDestination(name string) error {
+	c.mu.Lock()
+	if !contains(c.dests, name) {
+		c.mu.Unlock()
+		return fmt.Errorf("app: unknown destination %q", name)
+	}
+	c.cfg.UI.DefaultDestination = name
+	c.destName = name
+	c.mu.Unlock()
+	c.notify()
+	return nil
+}
+
+// SetDefaultProfile changes the session default profile.
+func (c *Controller) SetDefaultProfile(name string) error {
+	c.mu.Lock()
+	if !contains(c.profs, name) {
+		c.mu.Unlock()
+		return fmt.Errorf("app: unknown profile %q", name)
+	}
+	c.cfg.UI.DefaultProfile = name
+	c.profName = name
+	c.mu.Unlock()
+	c.notify()
+	return nil
+}
+
+// Stage names for ToggleProfileStage (spec § Settings: deskew, sharpen,
+// text recognition — never a free numeric field).
+const (
+	StageDeskew  = "deskew"
+	StageSharpen = "sharpen"
+	StageText    = "text"
+)
+
+// ToggleProfileStage turns one processing stage on or off for an existing
+// profile (runtime, this session; YAML stays the permanent record).
+func (c *Controller) ToggleProfileStage(profile, stage string, on bool) error {
+	c.mu.Lock()
+	p := c.profileByName(profile)
+	if p == nil {
+		c.mu.Unlock()
+		return fmt.Errorf("app: unknown profile %q", profile)
+	}
+	switch stage {
+	case StageDeskew:
+		v := on
+		p.Deskew = &v
+	case StageSharpen:
+		v := on
+		p.Sharpen = &v
+	case StageText:
+		m := config.OCROn
+		if !on {
+			m = config.OCROff
+		}
+		p.OCR = &m
+	default:
+		c.mu.Unlock()
+		return fmt.Errorf("app: unknown stage %q", stage)
+	}
+	c.mu.Unlock()
+	c.notify()
+	return nil
+}
+
+// SetProfileSize picks a named page size for an existing profile; mode and
+// resolution take values from short lists (200, 300, 600) — never free
+// numeric entry (spec § Settings).
+func (c *Controller) SetProfileSize(profile, pageSize, mode string, resolution int) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	p := c.profileByName(profile)
+	if p == nil {
+		return fmt.Errorf("app: unknown profile %q", profile)
+	}
+	switch pageSize {
+	case "letter", "legal", "a4", "a5", "receipt", "id", "photo", "auto":
+	default:
+		return fmt.Errorf("app: unknown page size %q", pageSize)
+	}
+	switch mode {
+	case "color", "gray", "lineart":
+	default:
+		return fmt.Errorf("app: unknown mode %q", mode)
+	}
+	switch resolution {
+	case 200, 300, 600:
+	default:
+		return fmt.Errorf("app: resolution must be 200, 300, or 600; got %d", resolution)
+	}
+	p.PageSize, p.Mode, p.Resolution = pageSize, mode, resolution
+	c.notify()
+	return nil
+}
+
+// RescanScanner re-probes devices when a Discover function is wired
+// (Settings "show the discovered scanner, and rescan").
+func (c *Controller) RescanScanner(ctx context.Context) error {
+	if c.deps.Discover == nil {
+		return errors.New("app: scanner discovery is not wired")
+	}
+	c.SetScanner(c.deps.Discover(ctx))
+	return nil
+}
+
+// TestDestination answers "does the host respond" for one configured
+// destination (required for paperless/SFTP per spec § Settings).
+func (c *Controller) TestDestination(ctx context.Context, name string) error {
+	if c.deps.TestDest == nil {
+		return errors.New("app: destination test is not wired")
+	}
+	c.mu.Lock()
+	var found *config.Destination
+	for i := range c.cfg.Destinations {
+		if c.cfg.Destinations[i].Name == name {
+			found = &c.cfg.Destinations[i]
+		}
+	}
+	c.mu.Unlock()
+	if found == nil {
+		return fmt.Errorf("app: unknown destination %q", name)
+	}
+	return c.deps.TestDest(ctx, *found)
+}
