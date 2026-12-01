@@ -674,9 +674,19 @@ func (c *Controller) runAppend(ctx context.Context, cancelCh chan struct{}, aj *
 	if err == nil && res != nil && len(res.Pages) > 0 {
 		c.mergeAppendLocked(aj, res.Pages, len(aj.pages))
 	}
-	// Cancel or an empty sheet: back to Check exactly as it was.
-	c.screen = ScreenCheck
-	c.busy = BusyNone
+	c.mu.Unlock()
+	// The merge copied the bytes; remove the append subtree before
+	// publishing the merged set, so nothing ever observes merged pages
+	// while the subtree still exists (notify ran first and the deferred
+	// cleanup lost that race on CI).
+	os.RemoveAll(appendDir)
+
+	c.mu.Lock()
+	if c.job == aj && c.screen == ScreenWorking {
+		// Cancel or an empty sheet: back to Check exactly as it was.
+		c.screen = ScreenCheck
+		c.busy = BusyNone
+	}
 	c.mu.Unlock()
 	c.notify()
 }
