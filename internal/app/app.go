@@ -360,7 +360,7 @@ func (c *Controller) SetSides(s scan.Side) {
 	c.notify()
 }
 
-// SetPages sets This page / Whole stack.
+// SetPages sets One page / Whole stack.
 func (c *Controller) SetPages(p scan.PagesIntent) {
 	c.mu.Lock()
 	c.pagesIntent = p

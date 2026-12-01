@@ -177,18 +177,22 @@ func (cb *chipBar) layout(th *material.Theme, gtx layout.Context, opts []string,
 	for i := range opts {
 		i, o := i, opts[i]
 		children = append(children, layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-			if cb.disable {
-				return inert(th, gtx, cb.clicks[i], o, sizeBodySp)
-			}
-			bg, fg := T.surface, T.text
-			if o == current {
-				bg, fg = T.primary, T.onPrimary
-			}
-			d, clicked := tapButton(th, gtx, cb.clicks[i], o, bg, fg, sizeBodySp)
-			if clicked {
-				chosen = i
-			}
-			return d
+			// 2dp on all sides: chips need to breathe as separate
+			// targets, not read as one connected bar (owner tweak).
+			return layout.UniformInset(unit.Dp(2)).Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				if cb.disable {
+					return inert(th, gtx, cb.clicks[i], o, sizeBodySp)
+				}
+				bg, fg := T.surface, T.text
+				if o == current {
+					bg, fg = T.primary, T.onPrimary
+				}
+				d, clicked := tapButton(th, gtx, cb.clicks[i], o, bg, fg, sizeBodySp)
+				if clicked {
+					chosen = i
+				}
+				return d
+			})
 		}))
 	}
 	dims := layout.Flex{Axis: layout.Horizontal, Spacing: layout.SpaceEvenly}.Layout(gtx, children...)
