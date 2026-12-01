@@ -110,7 +110,7 @@ func (c *Controller) SetProfileSize(profile, pageSize, mode string, resolution i
 		return fmt.Errorf("app: unknown profile %q", profile)
 	}
 	switch pageSize {
-	case "letter", "legal", "a4", "a5", "receipt", "id", "photo", "auto":
+	case "letter", "legal", "a4", "a5", "receipt", "card", "photo", "auto":
 	default:
 		return fmt.Errorf("app: unknown page size %q", pageSize)
 	}

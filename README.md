@@ -1,8 +1,9 @@
 # pi-docscan
 
 `docscan` turns a small touchscreen (reference: 7-inch 800×480 Raspberry Pi
-display) into a scanner front panel. Pick a destination, a paper profile, one
-side or both, one page or a stack — press Scan. The program drives `scanimage`,
+display) into a scanner front panel. Pick a page size, one side or both, one
+page or a stack — destination lives one button away — press Scan. The program
+drives `scanimage`,
 optionally deskews, sharpens, and adds a text layer via `tesseract`, and sends
 one PDF per job to paperless-ngx or a file destination. A failed upload stays
 on the device and retries; no rescan.

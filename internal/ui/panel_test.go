@@ -390,10 +390,7 @@ func TestAllScreensRenderHeadless(t *testing.T) {
 	h := newHarness(t)
 	h.waitFor("Ready", func(s app.Snapshot) bool { return s.Screen == app.ScreenReady })
 
-	// Ready overlays: pickers and the queue sheet.
-	h.st.ready.profilePicker.open = true
-	h.render()
-	h.st.ready.profilePicker.open = false
+	// Ready overlays: the destination screen and the queue sheet.
 	h.st.ready.destPicker.open = true
 	h.render()
 	h.st.ready.destPicker.open = false
@@ -470,22 +467,94 @@ func TestScanFlowViaClicks(t *testing.T) {
 	h.waitFor("Ready", func(s app.Snapshot) bool { return s.Screen == app.ScreenReady })
 }
 
-// TestProfileSwitchViaPicker: one tap on the Profile row opens the full
-// picker; one tap on a name selects it (spec § Ready).
-func TestProfileSwitchViaPicker(t *testing.T) {
+// TestPageSizeSwitchViaChips: page sizes are chips on Ready (issue #52);
+// one tap on a size selects the profile carrying it, no picker step.
+func TestPageSizeSwitchViaChips(t *testing.T) {
 	h := newHarness(t)
 	h.waitFor("Ready", func(s app.Snapshot) bool { return s.Screen == app.ScreenReady })
-	h.render()
-	h.st.ready.profile.Click()
-	h.render() // this frame consumes the tap and opens the picker
-	if !h.st.ready.profilePicker.open {
-		t.Fatal("profile row tap must open the picker")
+	h.render() // lays out the chip rows
+	if got := h.ctrl.Snapshot().Profile; got != "Letter" {
+		t.Fatalf("initial profile = %q, want Letter", got)
 	}
-	h.render() // the picker rows lay out
-	h.st.ready.profilePicker.items[1].Click()
+	h.st.ready.sizeRows[0].clicks[1].Click() // the Receipt chip (letter, receipt)
 	h.waitFor("profile", func(s app.Snapshot) bool { return s.Profile == "Receipt" })
-	if h.st.ready.profilePicker.open {
-		t.Error("picker must close after a choice")
+	if s := h.ctrl.Snapshot(); s.Profile != "Receipt" {
+		t.Fatalf("profile = %q after chip tap", s.Profile)
+	}
+}
+
+// slowCapture blocks until its context is cancelled: the shell stays busy
+// with nothing spooled yet, which is exactly the Abort button's case.
+type slowCapture struct{ root string }
+
+func (c *slowCapture) Scan(ctx context.Context, _ scan.ScanRequest, _ scan.PromptHandler) (*scan.Result, error) {
+	<-ctx.Done()
+	return nil, ctx.Err()
+}
+
+// TestAbortDuringScan: while a scan runs the shell's big button is Abort,
+// and tapping it cancels — zero pages landed, so we return to Ready with
+// the job discarded (spec § Jobs: cancel is a person's choice, not a
+// failure).
+func TestAbortDuringScan(t *testing.T) {
+	h := newHarnessCapture(t, func(root, _ string) app.Capturer {
+		return &slowCapture{root: root}
+	})
+	h.waitFor("Ready", func(s app.Snapshot) bool { return s.Screen == app.ScreenReady })
+	if err := h.ctrl.PressScan(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	h.waitFor("Working", func(s app.Snapshot) bool { return s.Screen == app.ScreenWorking })
+	h.render() // the busy shell lays out (disabled choices, Abort)
+	h.st.ready.abort.Click()
+	s := h.waitFor("Ready after abort", func(s app.Snapshot) bool { return s.Screen == app.ScreenReady })
+	if s.Busy != app.BusyNone {
+		t.Errorf("still busy after abort: %v", s.Busy)
+	}
+	if id := h.ctrl.ActiveJobID(); id != "" {
+		t.Errorf("aborted job left active: %s", id)
+	}
+}
+
+func TestStatusForTable(t *testing.T) {
+	base := app.Snapshot{Profile: "Letter", Destination: "Share"}
+	cases := []struct {
+		name     string
+		snap     app.Snapshot
+		busy     bool
+		wantMsg  string
+		wantProg float32
+	}{
+		{"idle", base, false, "Ready: Letter → Share", 0},
+		{"scan disabled", app.Snapshot{ScanReason: "no scanner"}, false, "no scanner", 0},
+		{"err line", app.Snapshot{ErrLine: "boom"}, false, "boom", 0},
+		{"scanning quiet", app.Snapshot{Busy: app.BusyScanning}, true, "Scanning…", 0.04},
+		{"scanning 3 pages", app.Snapshot{Busy: app.BusyScanning, ProgressPages: 3}, true, "Scanning… 3 pages", 0.75},
+		{"appending", app.Snapshot{Busy: app.BusyAppending}, true, "Scanning one more sheet…", 0.04},
+		{"sending", app.Snapshot{Busy: app.BusySending}, true, "Sending…", 1},
+	}
+	for _, tc := range cases {
+		msg, prog := statusFor(tc.snap, tc.busy)
+		if msg != tc.wantMsg || prog != tc.wantProg {
+			t.Errorf("%s: statusFor = (%q, %v), want (%q, %v)", tc.name, msg, prog, tc.wantMsg, tc.wantProg)
+		}
+	}
+}
+
+func TestPageLadderNeverClaimsDone(t *testing.T) {
+	if pageLadder(1000) >= 1 {
+		t.Error("the ladder must stay below full before the pipeline finishes by itself")
+	}
+	if pageLadder(0) <= 0 {
+		t.Error("even with no pages the bar shows a sliver of life")
+	}
+	prev := float32(-1)
+	for n := 0; n <= 18; n++ { // below the cap the ladder strictly rises
+		if v := pageLadder(n); v <= prev {
+			t.Fatalf("ladder not increasing at %d: %v after %v", n, v, prev)
+		} else {
+			prev = v
+		}
 	}
 }
 

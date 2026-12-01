@@ -109,7 +109,7 @@ func buildPipeline(raw *rawPipeline) (Pipeline, []FieldError) {
 
 func pageSizeAllowed(s string) bool {
 	switch s {
-	case "letter", "legal", "a4", "a5", "receipt", "auto", "photo":
+	case "letter", "legal", "a4", "a5", "receipt", "auto", "photo", "card":
 		return true
 	}
 	return false
@@ -171,7 +171,7 @@ func buildProfileIdentity(raw rawProfile, field string) (Profile, []FieldError) 
 	} else {
 		p.PageSize = strings.TrimSpace(*raw.PageSize)
 		if !pageSizeAllowed(p.PageSize) {
-			errs = append(errs, fieldErr(field+".page_size", fmt.Sprintf("must be one of letter, legal, a4, a5, receipt, auto, photo; got %q", p.PageSize)))
+			errs = append(errs, fieldErr(field+".page_size", fmt.Sprintf("must be one of letter, legal, a4, a5, receipt, auto, photo, card; got %q", p.PageSize)))
 		}
 	}
 	if raw.Mode == nil || strings.TrimSpace(*raw.Mode) == "" {

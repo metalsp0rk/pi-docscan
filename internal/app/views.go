@@ -2,6 +2,8 @@ package app
 
 import (
 	"context"
+	"fmt"
+	"strings"
 	"time"
 
 	"github.com/metalsp0rk/pi-docscan/internal/config"
@@ -27,11 +29,98 @@ type ProfileDetail struct {
 // Settings offers (spec § Settings: named page size, mode, resolution from
 // short lists — never a free numeric field). A profile's current value is
 // always displayed even when the operator configured something else.
+// The size order is the Ready screen's too: common sizes first.
 var (
 	ProfileResolutions = []int{200, 300, 600}
-	ProfilePageSizes   = []string{"letter", "legal", "a4", "a5", "receipt", "id", "photo", "auto"}
+	ProfilePageSizes   = []string{"letter", "a4", "legal", "card", "a5", "receipt", "photo", "auto"}
 	ProfileModes       = []string{"color", "gray", "lineart"}
 )
+
+// PageSizeOption is one page-size chip on the Ready screen (spec § The
+// panel → Ready: the kiosk knob is the size of the thing you put on the
+// glass; the profile behind it carries mode and resolution).
+type PageSizeOption struct {
+	Label    string // panel words: "Letter", "Business card"
+	Size     string // config size key: "letter", "card"
+	Profile  string // the profile selecting this chip activates
+	Selected bool   // this chip is the current selection's size
+}
+
+// sizeLabels are the panel words per size key; anything unlisted capitalizes
+// its first letter (an operator-defined custom falls through honestly).
+var sizeLabels = map[string]string{
+	"letter":  "Letter",
+	"a4":      "A4",
+	"legal":   "Legal",
+	"card":    "Business card",
+	"a5":      "A5",
+	"receipt": "Receipt",
+	"photo":   "Photo",
+	"auto":    "Full bed",
+}
+
+func sizeLabel(size string) string {
+	if l, ok := sizeLabels[size]; ok {
+		return l
+	}
+	if size == "" {
+		return "Full bed"
+	}
+	r := []rune(size)
+	return strings.ToUpper(string(r[:1])) + string(r[1:])
+}
+
+// PageSizes lists the distinct page sizes of the configured profiles for
+// the Ready chips: common sizes first (the order of ProfilePageSizes),
+// anything custom after in config order. A size maps to the FIRST profile
+// configured with it; Settings remains where profiles themselves live.
+func (c *Controller) PageSizes() []PageSizeOption {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	bySize := map[string]PageSizeOption{}
+	var rest []PageSizeOption
+	for _, name := range c.profs {
+		size := strings.ToLower(strings.TrimSpace(c.prof[name].PageSize))
+		if size == "" {
+			size = "auto"
+		}
+		if _, dup := bySize[size]; dup {
+			continue
+		}
+		opt := PageSizeOption{Label: sizeLabel(size), Size: size, Profile: name}
+		bySize[size] = opt
+		if !contains(ProfilePageSizes, size) {
+			rest = append(rest, opt)
+		}
+	}
+	out := make([]PageSizeOption, 0, len(bySize))
+	for _, size := range ProfilePageSizes {
+		if opt, ok := bySize[size]; ok {
+			out = append(out, opt)
+		}
+	}
+	out = append(out, rest...)
+	for i := range out {
+		out[i].Selected = out[i].Profile == c.profName
+	}
+	return out
+}
+
+// SelectPageSize picks the first profile configured with the given size
+// (Ready chip tap). Unknown sizes are refused, never guessed.
+func (c *Controller) SelectPageSize(size string) error {
+	size = strings.ToLower(strings.TrimSpace(size))
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for _, name := range c.profs {
+		if strings.ToLower(strings.TrimSpace(c.prof[name].PageSize)) == size {
+			c.profName = name
+			c.notify()
+			return nil
+		}
+	}
+	return fmt.Errorf("app: no profile for page size %q", size)
+}
 
 // ProfileDetails returns every profile in config order for Settings. The
 // text mark follows the same auto rule as the Ready screen marks: resolved

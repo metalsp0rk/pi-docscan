@@ -158,11 +158,14 @@ func clamp(v, max int) int {
 	return v
 }
 
-// chipBar is the horizontal short-list selector (Sides, Pages, page size,
+// chipBar is the horizontal short-list selector (page size, Sides, Pages,
 // mode, resolution). The current value wears the primary color; layout
-// reports the index tapped this frame, or -1.
+// reports the index tapped this frame, or -1. With disable set (the shell
+// is busy) every chip renders muted and its clicks are drained: the
+// disabled look never leaks a tap through to the controller (issue #52).
 type chipBar struct {
-	clicks []*widget.Clickable
+	clicks  []*widget.Clickable
+	disable bool
 }
 
 func (cb *chipBar) layout(th *material.Theme, gtx layout.Context, opts []string, current string) (layout.Dimensions, int) {
@@ -174,6 +177,9 @@ func (cb *chipBar) layout(th *material.Theme, gtx layout.Context, opts []string,
 	for i := range opts {
 		i, o := i, opts[i]
 		children = append(children, layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+			if cb.disable {
+				return inert(th, gtx, cb.clicks[i], o, sizeBodySp)
+			}
 			bg, fg := T.surface, T.text
 			if o == current {
 				bg, fg = T.primary, T.onPrimary

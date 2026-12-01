@@ -14,6 +14,7 @@ var namedSizes = map[string][2]float64{
 	"a4":     {210, 297},
 	"a5":     {148, 210},
 	"photo":  {152.4, 101.6}, // 6×4 in
+	"card":   {85.6, 54.0},   // business card / CR80 ID-1
 }
 
 const (
@@ -104,6 +105,8 @@ func sizeName(size string) string {
 		return "Auto"
 	case "receipt":
 		return "Receipt"
+	case "card":
+		return "Business card"
 	default:
 		// "letter" -> "Letter"
 		if size == "" {

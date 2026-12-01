@@ -48,7 +48,7 @@ func sourceFor(req ScanRequest, caps *Capabilities) string {
 // discovered page-size option (spec § Scanner → Page size).
 var pageSizeOptionNames = map[string]bool{
 	"letter": true, "legal": true, "a4": true, "a5": true,
-	"auto": true, "photo": true,
+	"auto": true, "photo": true, "card": true,
 }
 
 // BuildArgs constructs the scanimage command line (sans `scanimage` itself).

@@ -197,12 +197,12 @@ func newPanelState() *panelState {
 }
 
 type readyState struct {
-	dest, profile, gear, scan, queue widget.Clickable
-	sides, pages                     chipBar
-	marks                            [3]widget.Clickable
+	dest, gear, scan, abort, queue widget.Clickable
+	sides, pages                   chipBar
+	sizeRows                       [sizeRowsMax]chipBar
 
-	destPicker, profilePicker pickerState
-	queueSheet                struct {
+	destPicker pickerState
+	queueSheet struct {
 		open bool
 		back widget.Clickable
 		list queueListState
@@ -210,7 +210,6 @@ type readyState struct {
 }
 
 type workingState struct {
-	cancel                    widget.Clickable
 	confirm, alternate, abort widget.Clickable
 }
 
