@@ -198,11 +198,6 @@ func (s *ocrStage) Apply(ctx context.Context, in process.PageSet) (process.PageS
 	case len(res.PDF) > 0:
 		in.PDF = res.PDF
 		return in, nil
-	case len(res.Pages) > 0:
-		// Tesseract could not read the assembled PDF and OCR'd the page
-		// images instead. v1 has no PDF merge stage to recombine those, so
-		// the image PDF ships and the skip is recorded (follow-up issue).
-		return in, errors.New("ocr fallback output cannot be merged in v1")
 	default:
 		return in, errors.New("ocr produced no output")
 	}

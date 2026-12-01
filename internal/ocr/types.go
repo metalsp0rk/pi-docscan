@@ -30,12 +30,12 @@ type Options struct {
 	Logger func(msg string)
 }
 
-// Result describes the outcome of a single OCR stage. Exactly one of
-// {PDF, Pages} is non-nil on success; on skip neither is set and Reason
-// explains why.
+// Result describes the outcome of a single OCR stage. On success PDF holds
+// the OCR'd document — one PDF whether tesseract read the assembled PDF
+// (primary) or the page images (fallback, merged here). On skip PDF is nil
+// and Reason explains why.
 type Result struct {
-	PDF     []byte   // OCR'd single PDF on success (primary path)
-	Pages   [][]byte // OCR'd per-page PDFs on success (fallback path)
+	PDF     []byte // OCR'd document on success
 	Skipped bool
 	Reason  string
 }
