@@ -70,15 +70,18 @@ open issue with the `documentation` label.
 
 ## Current status
 
-M0 Foundation, M1 Capture & pipeline, M2 Destinations, and M3 Panel are
-merged: config load/validation/startup checks, scanner discovery and capture,
-OCR, deskew/sharpen/PDF assembly, jobs and spool (SQLite state, retry
-backoff, history), all three destination types — paperless-ngx API v10 with
-task-id idempotency, path with atomic queue-not-fail writes, and pure-Go
-SFTP with pinned host keys — on the shared title/filename template and
-queue-vs-terminal delivery contract, and the 800×480 Gio panel (Ready /
-Working / Check / Sent, Settings, queue retry/discard, shipped font only,
-`internal/ui` as the single cgo boundary, SIGTERM-clean shutdown). Remaining:
-M4 Appliance & quality (services, build matrix, test bars, `--once`). Open
-hardening issues: the `dest/path` mountpoint statfs guard (#32) and the
-unmerged per-page OCR fallback (#39).
+All five milestones (M0–M4) are closed — v1 is feature-complete. Shipped:
+config load/validation/startup checks; scanner discovery and capture; OCR
+(including the per-page fallback merged in-process with pdfcpu, #39);
+deskew/sharpen/PDF assembly; jobs and spool (SQLite state, retry backoff,
+history); paperless-ngx API v10 with task-id idempotency, path destinations
+with atomic writes and the mountpoint guard (#32), and pure-Go SFTP with
+pinned host keys — all on the shared template and queue-vs-terminal
+contract; the 800×480 Gio panel; systemd/OpenRC units with the optional
+share-mount helper (#16); the glibc+musl × amd64/arm64 build matrix with
+tarball packaging and CI release jobs (#17); the per-package coverage gate
+in CI (#18); and `--once` as the headless integration hook (#19).
+Remaining for v1: the manual appliance checklist against real hardware
+(cage/seatd/real scanimage/real paperless — spec § Tests, last row), and
+the two quality finds #46 (Geometry high-pair parse) and #47 (sanitizeLog
+mid-rune truncation).
