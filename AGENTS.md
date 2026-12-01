@@ -70,7 +70,12 @@ open issue with the `documentation` label.
 
 ## Current status
 
-No application code exists yet. Module bootstrap, the CGO-boundary CI gate, and
-the build matrix are tracked in GitHub issues; the supported targets and
-toolchain rules are in the spec's **Build and install** section until a
-quickstart can be honest.
+M0 Foundation, M1 Capture & pipeline, and M2 Destinations are merged: config
+load/validation/startup checks, scanner discovery and capture, OCR, deskew/
+sharpen/PDF assembly, jobs and spool (SQLite state, retry backoff, history),
+and all three destination types — paperless-ngx API v10 with task-id
+idempotency, path with atomic queue-not-fail writes, and pure-Go SFTP with
+pinned host keys — on the shared title/filename template and queue-vs-terminal
+delivery contract. Remaining: M3 Panel (controller, Gio UI, font), M4
+Appliance & quality (services, build matrix, test bars, `--once`). Post-M2
+hardening lives in open issues (e.g. the `dest/path` mountpoint statfs guard).
