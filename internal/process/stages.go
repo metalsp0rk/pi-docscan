@@ -10,8 +10,9 @@ import (
 // DeskewStage rotates each page in-place (per spec, deskew precedes sharpen).
 // Disabled stages are not called.
 type DeskewStage struct {
-	Enabled bool
-	Logger  func(msg string) // nil = silent
+	Enabled    bool
+	Logger     func(msg string) // nil = silent
+	AngleRange float64          // ± search range; 0 = default (issue #60)
 }
 
 func (s DeskewStage) Name() string    { return "deskew" }
@@ -23,7 +24,7 @@ func (s DeskewStage) Apply(_ context.Context, in PageSet) (PageSet, error) {
 		if page == nil {
 			return in, &ContractError{Stage: "deskew", Err: fmt.Errorf("page %d is nil", i)}
 		}
-		res, err := Deskew(page, s.Logger)
+		res, err := DeskewWith(page, s.AngleRange, s.Logger)
 		if err != nil {
 			// nil/empty image — a programmer error, not a job-level failure.
 			return in, &ContractError{Stage: "deskew", Err: err}

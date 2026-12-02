@@ -67,7 +67,22 @@ type Pipeline struct {
 	OCR            OCRMode
 	OCRLanguage    string
 	SkipBlankPages bool
+	// Pipeline knobs (issue #60). Zero values mean the built-in
+	// defaults (deskew range 10°, sharpen strength "default").
+	DeskewAngleRange float64
+	SharpenStrength  string
 }
+
+// Pipeline knob vocabularies (issue #60): the panel offers exactly
+// these, YAML validation accepts exactly these, and the mapping to the
+// driver's amount lives here so all three agree. "default" in
+// SharpenAmounts is pinned to process.SharpenDefaultAmount by a test
+// (the config layer must not import process).
+var (
+	DeskewRanges     = []float64{2, 5, 10, 15}
+	SharpenStrengths = []string{"gentle", "default", "strong"}
+	SharpenAmounts   = map[string]float64{"gentle": 0.2, "default": 0.35, "strong": 0.6}
+)
 
 // Profile is a named paper and processing preset. Nil fields inherit the
 // matching pipeline default. ID is the stable key (issue #58): names are
@@ -171,11 +186,13 @@ type rawScanner struct {
 }
 
 type rawPipeline struct {
-	Deskew         *bool   `yaml:"deskew"`
-	Sharpen        *bool   `yaml:"sharpen"`
-	OCR            *string `yaml:"ocr"`
-	OCRLanguage    *string `yaml:"ocr_language"`
-	SkipBlankPages *bool   `yaml:"skip_blank_pages"`
+	Deskew           *bool    `yaml:"deskew"`
+	Sharpen          *bool    `yaml:"sharpen"`
+	OCR              *string  `yaml:"ocr"`
+	OCRLanguage      *string  `yaml:"ocr_language"`
+	SkipBlankPages   *bool    `yaml:"skip_blank_pages"`
+	DeskewAngleRange *float64 `yaml:"deskew_angle_range"`
+	SharpenStrength  *string  `yaml:"sharpen_strength"`
 }
 
 type rawProfile struct {

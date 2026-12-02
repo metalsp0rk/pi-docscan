@@ -188,8 +188,13 @@ the panel never waits on hardware.
 recognition — with an on/off toggle and an **Options** button opening
 that stage's sub-menu (back returns to this tab). Edits land on the
 profile Ready is scanning with, and the card says so. OCR's sub-menu
-picks Auto/On/Off; a stage with no real options says so instead of
-inventing knobs (#60 tracks adding any).
+picks Auto/On/Off. Deskew's offers the ± **search range** and Sharpen's
+the **strength** (issue #60), both as dropdown popups over the same
+vocabulary as `pipeline.deskew_angle_range` /
+`pipeline.sharpen_strength` (§ Processing); these are machine-wide,
+apply to the next scan, and the sub-menu says plainly that a restart
+restores the config value. A stage with nothing real to configure
+still says so instead of inventing knobs.
 
 **Destinations.** Tap selects the destination; **Test** answers "does
 the host respond" (required for paperless and SFTP; a path has no host
@@ -341,11 +346,15 @@ Output of capture is one image file per page in the spool, PNG or the lossless f
 
 ### Deskew
 
-Projection-profile deskew on a grayscale copy of the page. Search a small angle range (default ±10 degrees, step 0.1, refined once around the best hit). Rotate the original color page by the winning angle and fill the margins with white. If the confidence is below the implementation's recorded threshold, return the page unchanged. The threshold is a named constant with a comment that says how it was chosen, not a magic number scattered through the function.
+Projection-profile deskew on a grayscale copy of the page. Search a small angle range (`pipeline.deskew_angle_range`, one of ±2, ±5, ±10 — the shipped default — or ±15 degrees, step 0.1, refined once around the best hit; the Pipeline tab's Deskew options offer the same set). Rotate the original color page by the winning angle and fill the margins with white. If the confidence is below the implementation's recorded threshold, return the page unchanged. The threshold is a named constant with a comment that says how it was chosen, not a magic number scattered through the function.
 
 ### Sharpen
 
-Unsharp mask with fixed, named parameters in the profile's sharpen block. Defaults are mild: enough to help a 300 dpi text page, not enough to halo a photo. Photo profiles ship with sharpen off.
+Unsharp mask with named parameters (issue #60): `pipeline.sharpen_strength`
+— `gentle`, `default` (the shipped amount), or `strong` — mapped to the
+driver's amount by one table shared with the panel. Defaults are mild:
+enough to help a 300 dpi text page, not enough to halo a photo. Photo
+profiles ship with sharpen off.
 
 ### PDF
 
@@ -488,6 +497,8 @@ pipeline:
   ocr: auto          # off for paperless, on for file/sftp when tesseract exists
   ocr_language: eng
   skip_blank_pages: false
+  deskew_angle_range: 10  # ± search degrees: 2, 5, 10 (default) or 15 (issue #60)
+  sharpen_strength: default # gentle | default | strong (issue #60)
 
 profiles:
   - name: Letter

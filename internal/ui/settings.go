@@ -19,11 +19,12 @@ import (
 	"gioui.org/widget/material"
 
 	"github.com/metalsp0rk/pi-docscan/internal/app"
+	"github.com/metalsp0rk/pi-docscan/internal/config"
 )
 
 // Settings: the gear, not a fifth scan-path mode (spec § The panel →
-// Settings). Four tabs (issue #58): Device, Pipeline, Destinations,
-// Profiles. Back in the header always leaves Settings; a sub-menu's Back
+// Settings). Tabs (issues #58, #68): Device, Capture, Pipeline,
+// Destinations, Profiles. Back in the header always leaves Settings; a sub-menu's Back
 // returns to its tab.
 
 const (
@@ -160,12 +161,17 @@ type pipelineTabState struct {
 	backFromOpts                      widget.Clickable
 	modeBars                          [1]chipBar
 	optsFor                           string
+	// Real per-stage knobs (issue #60): one dropdown popup at a time.
+	dd      dropdownState
+	ddKind  int // 0 none, 1 deskew range, 2 sharpen strength
+	knobBtn widget.Clickable
 }
 
-// settingsProfileState: the scrollable list (tap = select), the four
-// buttons, the delete confirmation, one result sentence, and the
-// size/mode/resolution editor for the selected profile. All keys are
-// profile IDs (issue #58: names are display-only).
+// settingsProfileState: the scrollable list (tap = select), the
+// buttons (New/Rename/Delete/Apply/Update), the delete confirmation,
+// and one result sentence. The size/mode/resolution editor lives on
+// the Capture tab; the note shows on both. All keys are profile IDs
+// (issue #58: names are display-only).
 type settingsProfileState struct {
 	selected   string
 	rows       []widget.Clickable
@@ -275,6 +281,9 @@ func (a *App) layoutSettings(th *material.Theme, st *panelState, gtx layout.Cont
 	}
 	if sst.kbd.open {
 		a.layoutKeyboard(th, gtx, &sst.kbd) // typing over the tabs (#59)
+	}
+	if sst.pipeline.dd.open {
+		a.layoutDropdown(th, gtx, &sst.pipeline.dd) // pipeline knobs (#60)
 	}
 	// Local state is not controller state: switching tabs, selecting a
 	// row, or opening a confirmation changes nothing the controller knows
@@ -744,6 +753,33 @@ func (a *App) stageRow(th *material.Theme, toggle, opts *widget.Clickable, name 
 
 // pipelineOptionsCard: the stage's sub-menu. Back returns to the
 // Pipeline tab, never exits Settings (issue #58).
+// knobRow is a label + value button opening a knob dropdown (the same
+// row grammar as the Capture tab).
+func knobRow(th *material.Theme, gtx layout.Context, b *widget.Clickable, label, value string, open func()) layout.FlexChild {
+	return layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+		row := layout.Flex{Axis: layout.Horizontal, Spacing: layout.SpaceBetween}
+		return row.Layout(gtx,
+			layout.Rigid(txt(th, sizeSmallSp, T.faint, label).Layout),
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				d, clicked := tapButtonH(th, gtx, b, value+"  ›", T.surface, T.text, sizeBodySp, unit.Dp(48))
+				if clicked {
+					open()
+				}
+				return d
+			}),
+		)
+	})
+}
+
+// cap1 upper-cases the first rune ("gentle" → "Gentle").
+func cap1(s string) string {
+	r := []rune(s)
+	if len(r) == 0 {
+		return s
+	}
+	return strings.ToUpper(string(r[:1])) + string(r[1:])
+}
+
 func (a *App) pipelineOptionsCard(th *material.Theme, st *panelState, gtx layout.Context) layout.Dimensions {
 	pst := &st.settings.pipeline
 	stage := pst.optsFor
@@ -776,6 +812,52 @@ func (a *App) pipelineOptionsCard(th *material.Theme, st *panelState, gtx layout
 				}
 				return d
 			}))
+		} else if stage == app.StageDeskew || stage == app.StageSharpen {
+			// Real knobs (issue #60): dropdown popups writing the
+			// controller's pipeline params. Runtime state — the next
+			// scan honors them; restart re-reads YAML.
+			rng, strength := a.ctrl.PipelineParams()
+			if stage == app.StageDeskew {
+				children = append(children, knobRow(th, gtx, &pst.knobBtn, "Search range",
+					fmt.Sprintf("± %g°", rng), func() {
+						opts := make([]dropdownOption, 0, len(config.DeskewRanges))
+						for _, v := range config.DeskewRanges {
+							id := strconv.FormatFloat(v, 'f', -1, 64)
+							opts = append(opts, dropdownOption{ID: id, Label: "± " + id + "°", Current: v == rng})
+						}
+						pst.ddKind = 1
+						pst.dd.openWith("Deskew search range", false, opts,
+							[]string{strconv.FormatFloat(rng, 'f', -1, 64)},
+							func(ids []string) {
+								if len(ids) == 1 {
+									if v, err := strconv.ParseFloat(ids[0], 64); err == nil {
+										_ = a.ctrl.SetDeskewRange(v)
+									}
+								}
+							})
+						a.invalidate()
+					}))
+			} else {
+				children = append(children, knobRow(th, gtx, &pst.knobBtn, "Strength",
+					cap1(strength), func() {
+						opts := make([]dropdownOption, 0, len(config.SharpenStrengths))
+						for _, w := range config.SharpenStrengths {
+							opts = append(opts, dropdownOption{ID: w, Label: cap1(w), Current: w == strength})
+						}
+						pst.ddKind = 2
+						pst.dd.openWith("Sharpen strength", false, opts, []string{strength},
+							func(ids []string) {
+								if len(ids) == 1 {
+									_ = a.ctrl.SetSharpenStrength(ids[0])
+								}
+							})
+						a.invalidate()
+					}))
+			}
+			children = append(children,
+				layout.Rigid(txt(th, sizeSmallSp, T.faint,
+					"Applies to the next scan. Restart restores the config value.").Layout),
+			)
 		} else {
 			children = append(children,
 				layout.Rigid(txt(th, sizeBodySp, T.faint, "Nothing else to configure.").Layout),

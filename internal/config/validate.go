@@ -96,6 +96,32 @@ func buildPipeline(raw *rawPipeline) (Pipeline, []FieldError) {
 		if raw.SkipBlankPages != nil {
 			p.SkipBlankPages = *raw.SkipBlankPages
 		}
+		if raw.DeskewAngleRange != nil {
+			v := *raw.DeskewAngleRange
+			allowed := false
+			for _, a := range DeskewRanges {
+				if a == v {
+					allowed = true
+				}
+			}
+			if !allowed {
+				errs = append(errs, fieldErr("pipeline.deskew_angle_range", "must be one of 2, 5, 10, 15"))
+			} else {
+				p.DeskewAngleRange = v
+			}
+		}
+		if raw.SharpenStrength != nil {
+			s := strings.ToLower(strings.TrimSpace(*raw.SharpenStrength))
+			switch s {
+			case "", "default", "gentle", "strong":
+				if s == "" {
+					s = "default"
+				}
+				p.SharpenStrength = s
+			default:
+				errs = append(errs, fieldErr("pipeline.sharpen_strength", "must be one of gentle, default, strong"))
+			}
+		}
 		if raw.OCR != nil {
 			mode := OCRMode(strings.TrimSpace(*raw.OCR))
 			if mode != OCRAuto && mode != OCROn && mode != OCROff {

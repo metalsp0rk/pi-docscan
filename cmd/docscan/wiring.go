@@ -168,6 +168,15 @@ func ocrAvailable() bool {
 
 // --- processing ------------------------------------------------------------
 
+// sharpenAmount maps the config strength word to the driver amount
+// (issue #60). Unknown or empty means the process default (0).
+func sharpenAmount(strength string) float64 {
+	if a, ok := config.SharpenAmounts[strength]; ok {
+		return a
+	}
+	return 0
+}
+
 type pipelineProcessor struct {
 	cfg  *config.Config
 	logf func(level, msg string)
@@ -196,11 +205,16 @@ func (p *pipelineProcessor) Process(ctx context.Context, req app.ProcessRequest)
 	}
 
 	log := func(msg string) { p.logf("info", "process: "+msg) }
+	// Pipeline knobs (issue #60) are read LIVE: the panel's Pipeline
+	// options mutate this same config object at runtime, and the next
+	// job reflects them (restart re-reads YAML).
 	sel := process.StageSelection{
-		Resolution: req.Resolution,
-		Deskew:     req.Deskew,
-		Sharpen:    req.Sharpen,
-		PDFTitle:   fmt.Sprintf("%s %s", req.Profile, time.Now().Format("2006-01-02")),
+		Resolution:       req.Resolution,
+		Deskew:           req.Deskew,
+		Sharpen:          req.Sharpen,
+		PDFTitle:         fmt.Sprintf("%s %s", req.Profile, time.Now().Format("2006-01-02")),
+		DeskewAngleRange: p.cfg.Pipeline.DeskewAngleRange,
+		SharpenAmount:    sharpenAmount(p.cfg.Pipeline.SharpenStrength),
 	}
 	stages := process.SelectStages(sel, true, log)
 	if mode := ocrMode(req.OCR); mode != ocr.ModeOff {
