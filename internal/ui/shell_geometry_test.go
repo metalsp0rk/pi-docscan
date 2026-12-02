@@ -159,4 +159,9 @@ func TestBusyShellGeometryAbortOnTheRight(t *testing.T) {
 	if n := s.countNear(30, py-80, px-30, py-50, rgbPrimary, 8); n < 100 {
 		t.Errorf("progress bar primary px = %d, want the bar visible in the strip while busy", n)
 	}
+
+	// Leave no scan behind (the harness drain holds cleanup to this):
+	// Abort is what the busy shell advertises, so use it.
+	h.st.ready.abort.Click()
+	h.waitFor("Ready after abort", func(s app.Snapshot) bool { return s.Screen == app.ScreenReady })
 }
