@@ -49,6 +49,10 @@ const (
 const (
 	SentenceScanNotInstalled = "Scanning is not installed."
 	SentenceNoScanner        = "No scanner found. Check the cable."
+	// SentenceScannerConfigure is what the Ready status strip says while
+	// the scanner is unavailable: one actionable sentence, in the
+	// owner's words, pointing at the place that can fix it.
+	SentenceScannerConfigure = "Scanner not ready — configure in Settings."
 	SentenceScannerBusy      = "Scanner is in use."
 	SentenceScanFailed       = "The scan failed. Try again."
 	SentenceAssembleFailed   = "The document could not be assembled."
@@ -385,7 +389,19 @@ func (c *Controller) Start(ctx context.Context) error {
 // SetScanner updates the discovered scanner (startup checks and Settings
 // rescan funnel here). A caller that leaves State zero gets the honest
 // derivation from Available; "Unknown" then only ever means "never probed".
+// A named device is part of being available: Available without a Name is
+// normalized to Not ready here, so no caller can paint "None" as "Ready"
+// or unlatch Scan (issue #58 owner report).
 func (c *Controller) SetScanner(info ScannerInfo) {
+	if info.Available && info.Name == "" {
+		info.Available = false
+		if info.State == ScannerReady || info.State == ScannerUnknown {
+			info.State = ScannerNotReady
+		}
+		if info.Reason == "" {
+			info.Reason = SentenceScannerConfigure
+		}
+	}
 	if info.State == ScannerUnknown {
 		if info.Available {
 			info.State = ScannerReady
@@ -457,9 +473,12 @@ func (c *Controller) PressScan(ctx context.Context) error {
 		return errors.New("app: Scan only from Ready")
 	}
 	if !c.scanner.Available {
+		// The latch: no scan without a scanner, however the tap
+		// arrived (the UI also renders Scan inert; this is the door,
+		// that is the sign).
 		reason := c.scanner.Reason
 		if reason == "" {
-			reason = SentenceScanNotInstalled
+			reason = SentenceScannerConfigure
 		}
 		c.mu.Unlock()
 		return errors.New(reason)
@@ -999,7 +1018,7 @@ func (c *Controller) Snapshot() Snapshot {
 	if !c.scanner.Available {
 		s.ScanReason = c.scanner.Reason
 		if s.ScanReason == "" {
-			s.ScanReason = SentenceScanNotInstalled
+			s.ScanReason = SentenceScannerConfigure
 		}
 	}
 	if c.prompt != nil {

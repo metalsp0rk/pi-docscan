@@ -379,3 +379,35 @@ func TestDeviceTabRescanSpinner(t *testing.T) {
 	}
 	h.render()
 }
+
+// The page arrows take a fixed side rail BESIDE the content column —
+// the overlay version covered the scanner status row (owner report).
+func TestSettingsRailTakesItsOwnWidth(t *testing.T) {
+	h := newHarness(t)
+	openSettings(t, h)
+	sst := &h.st.settings
+	if sst.railActive {
+		t.Fatal("fitting content must show no rail")
+	}
+	sst.contentH = 4000 // next frame lays the rail out
+	h.render()
+	if !sst.railActive {
+		t.Fatal("overflowing content must lay out the rail")
+	}
+	h.render() // settles: real content fits, rail goes away
+	if sst.railActive {
+		t.Fatal("rail must disappear when the measured content fits")
+	}
+}
+
+// With no scanner, the Ready status strip says what to do about it.
+func TestStatusStripPointsAtSettings(t *testing.T) {
+	h := newHarness(t)
+	h.waitFor("Ready", func(s app.Snapshot) bool { return s.Screen == app.ScreenReady })
+	h.ctrl.SetScanner(app.ScannerInfo{Available: false})
+	snap := h.ctrl.Snapshot()
+	msg, _ := statusFor(snap, false)
+	if msg != app.SentenceScannerConfigure {
+		t.Fatalf("strip = %q, want the configure sentence", msg)
+	}
+}

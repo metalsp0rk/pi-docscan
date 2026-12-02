@@ -207,10 +207,10 @@ func TestScanReasonDefaultsWhenEmpty(t *testing.T) {
 	h := newHarnessMut(t, nil)
 	h.c.SetScanner(ScannerInfo{Available: false})
 	s := h.c.Snapshot()
-	if s.ScanEnabled || s.ScanReason != SentenceScanNotInstalled {
-		t.Fatalf("empty reason must default to the not-installed sentence: %+v", s)
+	if s.ScanEnabled || s.ScanReason != SentenceScannerConfigure {
+		t.Fatalf("empty reason must default to the configure-in-Settings sentence: %+v", s)
 	}
-	if err := h.c.PressScan(context.Background()); err == nil || err.Error() != SentenceScanNotInstalled {
+	if err := h.c.PressScan(context.Background()); err == nil || err.Error() != SentenceScannerConfigure {
 		t.Fatalf("PressScan err = %v, want the default sentence", err)
 	}
 	h.c.SetScanner(ScannerInfo{Available: false, Reason: SentenceNoScanner})
@@ -1016,5 +1016,26 @@ func TestStartNarratesRecoveredJobs(t *testing.T) {
 	}
 	if got := h.jobState(withTask.ID); got != jobs.Uploading {
 		t.Fatalf("resume-polling job state = %s, want uploading", got)
+	}
+}
+
+// "None" and "Ready" together is a lie (owner report): a scanner marked
+// Available without a Name is normalized to Not ready at the single
+// choke point, latching Scan and pointing the strip at Settings.
+func TestScannerNoneIsNeverReady(t *testing.T) {
+	h := newHarnessMut(t, nil)
+	h.c.SetScanner(ScannerInfo{Available: true, Name: "", State: ScannerReady})
+	s := h.c.Snapshot()
+	if s.ScanEnabled {
+		t.Fatal("a nameless scanner must not enable Scan")
+	}
+	if s.ScanReason != SentenceScannerConfigure {
+		t.Fatalf("strip must point at Settings: %q", s.ScanReason)
+	}
+	if got := h.c.ScannerStatusLine(); got != "Not ready" {
+		t.Fatalf("status = %q, want Not ready", got)
+	}
+	if err := h.c.PressScan(context.Background()); err == nil {
+		t.Fatal("the latch must refuse: PressScan returned nil")
 	}
 }

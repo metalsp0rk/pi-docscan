@@ -113,7 +113,10 @@ This is the screen the device sits on. (The layout refresh here is issue #52: pa
 - Sides: `One side` or `Both sides`. Always available. Hardware duplex is an optimization, not a requirement. See Scanner.
 - Pages: `One page` or `Whole stack`.
 - A queue count, only when at least one job is waiting to send. Tap to retry or discard.
-- One Scan button. It is disabled, with a one-line reason, when no scanner is available. While a scan runs it is a red **Abort** (see Working); while sending it is an inert `Sending…` — a send cannot be cancelled, so the panel never offers an abort that cannot abort.
+- One Scan button. It is disabled — muted, drained, and refused by the
+  controller, not just greyed by the view — when no scanner is
+  available, and the status box then reads
+  "Scanner not ready — configure in Settings." While a scan runs it is a red **Abort** (see Working); while sending it is an inert `Sending…` — a send cannot be cancelled, so the panel never offers an abort that cannot abort.
 - Docked at the very bottom: a progress bar and a status message box. While busy the bar advances per landed page (the panel speaks in pages, not driver percentages) and the box carries the work sentence ("Scanning… 3 pages", "Sending…"). At rest the box carries the current selection ("Ready: Letter → Share") or the one-line reason/error.
 
 The deskew/sharpen/text stage marks are not on Ready: they only navigated to Settings, and Settings remains where stages are edited.
@@ -149,8 +152,10 @@ Settings is four tabs under the header (issue #58); Back always leaves
 Settings, and a sub-menu's Back returns to its tab.
 
 **Device.** The connected scanner's name (or "None") with an honest
-status: **Ready**, **Not ready**, or **Error**. Below, the detected and
-configured devices; tap selects one. **Retry** re-probes the current
+status: **Ready**, **Not ready**, or **Error**. "None" is never
+**Ready**: a scanner without a device name is Not ready, whatever the
+probe reported. Below, the detected and configured devices; tap selects
+one. **Retry** re-probes the current
 choice, **Re-scan** re-enumerates devices, and **Service restart**
 restarts `scanner.services` (an honest sentence when none are
 configured). The tab reads an in-memory device list the scan subsystem
@@ -645,7 +650,8 @@ Fonts: Gio needs to draw text. Ship one open font in the repository and load it 
 | Situation | Panel |
 | --- | --- |
 | No `scanimage` | Scan disabled. "Scanning is not installed." |
-| No scanner | Scan disabled. "No scanner found. Check the cable." |
+| Scanner probe fails | Scan disabled. "No scanner found. Check the cable." |
+| No scanner (none found, or none configured) | Scan disabled, Scan button muted and drained. "Scanner not ready — configure in Settings." |
 | Scanner busy | "Scanner is in use." |
 | Paper size larger than the bed | Scan disabled on that profile. "This scanner cannot take Letter." |
 | Feeder empty | "Put the pages in the feeder." |

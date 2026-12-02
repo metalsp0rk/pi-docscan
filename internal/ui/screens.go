@@ -225,74 +225,86 @@ func (a *App) thumbsStrip(th *material.Theme, st *panelState, cst *checkState, g
 			return layout.Dimensions{Size: gtx.Constraints.Min}
 		}),
 		layout.Stacked(func(gtx layout.Context) layout.Dimensions {
-			gtx.Constraints.Max.X = 1 << 20
-			trans := op.Offset(image.Pt(-ss.offX, 0)).Push(gtx.Ops)
-			row := layout.Flex{Axis: layout.Horizontal}
-			kids := make([]layout.FlexChild, 0, len(snap.CheckPages))
-			for i, pg := range snap.CheckPages {
-				i, pg := i, pg
-				kids = append(kids, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					gtx.Constraints.Min.X = cardW
-					return layout.Inset{Top: unit.Dp(4), Right: unit.Dp(8)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-						return panelBlock(gtx, T.surface, func(gtx layout.Context) layout.Dimensions {
-							col := layout.Flex{Axis: layout.Vertical, Alignment: layout.Middle}
-							dims := col.Layout(gtx,
-								layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-									return st.thumbWidget(gtx, pg.Path, box)
-								}),
-								layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-									row := layout.Flex{Axis: layout.Horizontal, Spacing: layout.SpaceBetween}
-									d := row.Layout(gtx,
-										layout.Rigid(txt(th, sizeSmallSp, T.text, itoa(pg.Number)).Layout),
-										layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-											d, clicked := tapButton(th, gtx, cst.remove[i], "\u00d7", T.surface, T.danger, sizeBodySp)
-											if clicked {
-												_ = a.ctrl.RemovePage(pg.Number)
-											}
-											return d
-										}),
-									)
-									return d
-								}),
-							)
-							return dims
+			// thumbs + rails are sibling columns: arrows take their
+			// own width, thumbnails never hide under them.
+			outer := layout.Flex{Axis: layout.Horizontal}
+			// rail builds a fixed-width, vertically centered arrow
+			// column; clicks page by 4/5 of the STRIP width (captured
+			// from the enclosing scope).
+			rail := func(left bool) layout.Widget {
+				return func(gtx layout.Context) layout.Dimensions {
+					rw := gtx.Dp(unit.Dp(64))
+					gtx.Constraints.Min.X = rw
+					gtx.Constraints.Max.X = rw
+					return layout.Center.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+						return layout.UniformInset(unit.Dp(8)).Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+							label := "\u25c0"
+							b := &ss.left
+							step := -(vpW * 4) / 5
+							if !left {
+								label, b = "\u25b6", &ss.right
+								step = (vpW * 4) / 5
+							}
+							d, clicked := tapButtonH(th, gtx, b, label, T.surface, T.text, sizeBodySp, 44)
+							if clicked {
+								ss.offX = clampScroll(ss.offX+step, ss.contentW, vpW)
+								a.invalidate()
+							}
+							return d
 						})
 					})
-				}))
+				}
 			}
-			d := row.Layout(gtx, kids...)
-			trans.Pop()
-			contentW = d.Size.X
-			return d
+			outerKids := []layout.FlexChild{}
+			if overflows {
+				outerKids = append(outerKids, layout.Rigid(rail(true)))
+			}
+			outerKids = append(outerKids, layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+				gtx.Constraints.Max.X = 1 << 20
+				trans := op.Offset(image.Pt(-ss.offX, 0)).Push(gtx.Ops)
+				row := layout.Flex{Axis: layout.Horizontal}
+				kids := make([]layout.FlexChild, 0, len(snap.CheckPages))
+				for i, pg := range snap.CheckPages {
+					i, pg := i, pg
+					kids = append(kids, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						gtx.Constraints.Min.X = cardW
+						return layout.Inset{Top: unit.Dp(4), Right: unit.Dp(8)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+							return panelBlock(gtx, T.surface, func(gtx layout.Context) layout.Dimensions {
+								col := layout.Flex{Axis: layout.Vertical, Alignment: layout.Middle}
+								dims := col.Layout(gtx,
+									layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+										return st.thumbWidget(gtx, pg.Path, box)
+									}),
+									layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+										row := layout.Flex{Axis: layout.Horizontal, Spacing: layout.SpaceBetween}
+										d := row.Layout(gtx,
+											layout.Rigid(txt(th, sizeSmallSp, T.text, itoa(pg.Number)).Layout),
+											layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+												d, clicked := tapButton(th, gtx, cst.remove[i], "\u00d7", T.surface, T.danger, sizeBodySp)
+												if clicked {
+													_ = a.ctrl.RemovePage(pg.Number)
+												}
+												return d
+											}),
+										)
+										return d
+									}),
+								)
+								return dims
+							})
+						})
+					}))
+				}
+				d := row.Layout(gtx, kids...)
+				trans.Pop()
+				contentW = d.Size.X
+				return d
+			}))
+			if overflows {
+				outerKids = append(outerKids, layout.Rigid(rail(false)))
+			}
+			return outer.Layout(gtx, outerKids...)
 		}),
-	}
-	if overflows {
-		children = append(children,
-			layout.Expanded(func(gtx layout.Context) layout.Dimensions {
-				return layout.W.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-					return layout.UniformInset(unit.Dp(8)).Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-						d, clicked := tapButtonH(th, gtx, &ss.left, "\u25c0", T.surface, T.text, sizeBodySp, 44)
-						if clicked {
-							ss.offX = clampScroll(ss.offX-(vpW*4)/5, ss.contentW, vpW)
-							a.invalidate()
-						}
-						return d
-					})
-				})
-			}),
-			layout.Expanded(func(gtx layout.Context) layout.Dimensions {
-				return layout.E.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-					return layout.UniformInset(unit.Dp(8)).Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-						d, clicked := tapButtonH(th, gtx, &ss.right, "\u25b6", T.surface, T.text, sizeBodySp, 44)
-						if clicked {
-							ss.offX = clampScroll(ss.offX+(vpW*4)/5, ss.contentW, vpW)
-							a.invalidate()
-						}
-						return d
-					})
-				})
-			}),
-		)
 	}
 	area := clip.Rect{Max: image.Pt(vpW, vpH)}.Push(gtx.Ops)
 	stack.Layout(gtx, children...)
