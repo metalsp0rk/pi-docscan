@@ -1,0 +1,25 @@
+# Alpine aarch64 v3.22 package pins — the appliance runtime (spec
+# § Appliance image, § Build and install table). The image installs
+# EXACTLY these (name=version); refresh deliberately and say so in
+# the PR. Versions verified live against the v3.22 repos on 2026-12-02.
+#
+# Format: one `name=version` per line; comments and blanks ignored.
+
+alpine-base=3.22.8-r0
+openrc=0.62.6-r0
+seatd=0.9.1-r0
+cage=0.2.0-r0
+dbus=1.16.2-r1
+mesa-dri-gallium=25.1.9-r0
+linux-rpi=6.12.115-r0
+raspberrypi-bootloader=1.20260619-r0
+linux-firmware-brcm=20250509-r0
+networkmanager=1.52.1-r0
+sane-backends=1.3.1-r0
+tesseract-ocr=5.5.0-r2
+tesseract-ocr-data-eng=5.5.0-r2
+ca-certificates=20261020-r0
+tzdata=2026f-r0
+e2fsprogs=1.47.2-r2
+e2fsprogs-extra=1.47.2-r2
+util-linux=2.41.6-r1

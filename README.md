@@ -61,6 +61,16 @@ Wayland under cage. Distro runtime packages (never vendored): `cage`,
 `seatd`, Wayland/Mesa GLES, `sane-backends`; optional `tesseract` +
 language data, `cifs-utils`/`nfs-utils`.
 
+## Appliance image
+
+`image/build.sh` turns a release tarball into the SD-card image
+(spec § Appliance image): Alpine aarch64 with pinned packages, the
+tarball's files at the spec paths, boot FAT + ext4 root, a single
+idempotent provisioning script, and a build-time grep that refuses to
+emit secret-shaped strings. `PROFILE=dev` adds sshd with a
+build-log-only password; release ships none. Boot proof is the QEMU
+ladder (#80) and the SD runbook (#81) — see `image/README.md`.
+
 ## Running as an appliance service
 
 `init/` holds the service files (spec § Display and service): a systemd
@@ -111,8 +121,9 @@ done, it is an issue.
 
 See the spec's [Code shape](docs/specification.md#code-shape) section. In
 short: `cmd/docscan`, `internal/{app,ui,scan,process,ocr,dest,config,jobs,spool}`,
-`init/{systemd,openrc}`. The UI package (`internal/ui`) is the only package
-allowed to import Gio or use cgo.
+`init/{systemd,openrc}`, `image/` (appliance image tooling, #79). The UI
+package (`internal/ui`) is the only package allowed to import Gio or use
+cgo.
 
 ## License
 

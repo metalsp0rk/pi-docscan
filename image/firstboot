@@ -1,0 +1,71 @@
+#!/sbin/openrc-run
+# docscan-firstboot — one-shot appliance bring-up (spec § Appliance
+# image → First boot / Updates). Two jobs, both non-fatal:
+#
+#   1. Grow partition 2 to the real card size and resize the
+#      filesystem online. The image is written small; a 16 GB card
+#      should not boot with a 1 GB root. Rewrites only the partition
+#      TABLE entry (same start, default end), then partx updates the
+#      kernel's view of that one partition, then resize2fs runs
+#      online. Never touches partition 1, never touches data.
+#   2. Print one honest state line set to tty1: version, profile,
+#      what the operator still must do (environment file, config).
+#
+# Failure mode is a printed sentence, never a boot loop: the panel
+# runs whether or not the card grew.
+
+description="First-boot root resize and operator state line"
+
+MARKER=/var/lib/docscan/.firstboot-done
+LOG=/var/log/docscan-firstboot.log
+
+depend() {
+	need localmount
+	after root
+}
+
+ttyline() {
+	# tty1 may not be up yet in every runlevel order; best effort.
+	echo "$@" >/dev/console 2>/dev/null || true
+	echo "$@" >>"$LOG" 2>/dev/null || true
+}
+
+grow_root() {
+	dev=/dev/mmcblk0
+	part=${dev}p2
+	[ -b "$dev" ] || { ttyline "docscan: $dev not found, not resizing."; return 0; }
+	[ -b "$part" ] || { ttyline "docscan: $part not found, not resizing."; return 0; }
+
+	sfdisk -d "$dev" >"/tmp/pt.txt" 2>/dev/null || { ttyline "docscan: cannot read the partition table."; return 0; }
+	# Rewrite entry 2: same start, size to the end of the device.
+	awk '
+		/^\/dev\/mmcblk0p2[0-9]*:/ { sub(/size=[0-9]+/, "size="); }
+		{ print }
+	' "/tmp/pt.txt" | sfdisk --no-reread --no-tmpfile "$dev" 2>>"$LOG" || {
+		ttyline "docscan: partition grow refused (card already grown?); trying fs resize anyway."
+	}
+	partx -u "$dev" 2>>"$LOG" || true
+	resize2fs "$part" 2>>"$LOG" && ttyline "docscan: root filesystem grown to card size." \
+		|| ttyline "docscan: resize2fs made no change (already at full size?)."
+}
+
+start() {
+	: >"$LOG" 2>/dev/null || true
+	ebegin
+	if [ ! -f "$MARKER" ]; then
+		grow_root
+		v=$(awk -F= '/^docscan_version=/{print $2}' /etc/docscan/image-info 2>/dev/null || echo unknown)
+		profile=$(awk -F= '/^profile=/{print $2}' /etc/docscan/image-info 2>/dev/null || echo unknown)
+		ttyline ""
+		ttyline "  docscan ${v} — boot OK (profile: ${profile:-release})"
+		ttyline "  If the panel is not on screen: check HDMI power, then 'rc-status'."
+		ttyline "  Operator: set tokens in /etc/docscan/environment (0600),"
+		ttyline "  edit /etc/docscan/config.yaml, then: rc-service docscan restart"
+		ttyline "  Full log: the service journal (docscan / docscan-firstboot)."
+		date -u +"%Y-%m-%dT%H:%M:%SZ firstboot done" >"$MARKER" 2>/dev/null || true
+	else
+		ttyline "docscan: first boot already completed (${MARKER})."
+	fi
+	eend 0 # ALWAYS succeed: bring-up is advice, not a dependency.
+	return 0
+}
