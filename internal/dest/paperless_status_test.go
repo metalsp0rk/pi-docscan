@@ -19,6 +19,7 @@ import (
 	"sync"
 	"testing"
 	"time"
+	"unicode/utf8"
 )
 
 func paperlessFixture(t *testing.T, name string) []byte {
@@ -399,6 +400,7 @@ func TestSanitizeLog(t *testing.T) {
 		{"newlines collapse", "a\nb\nc", "a b c"},
 		{"exactly at cap untouched", strings.Repeat("y", 200), strings.Repeat("y", 200)},
 		{"over cap truncated with ellipsis", long, strings.Repeat("x", 200) + "…"},
+		{"rune cap, not byte cap", strings.Repeat("日", 250), strings.Repeat("日", 200) + "…"},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -406,6 +408,19 @@ func TestSanitizeLog(t *testing.T) {
 				t.Errorf("sanitizeLog(%q) = %q, want %q", tc.in, got, tc.want)
 			}
 		})
+	}
+}
+
+// The 200 cap must never split a rune (issue #47): a 3-byte rune
+// straddling byte 200 used to emit invalid UTF-8 into the log line.
+func TestSanitizeLogKeepsRunesWhole(t *testing.T) {
+	straddle := strings.Repeat("日", 67) + strings.Repeat("x", 10) // 211 bytes, 77 runes
+	got := sanitizeLog(straddle)
+	if got != straddle {
+		t.Errorf("under-cap string changed: %q", got)
+	}
+	if !utf8.ValidString(got) {
+		t.Error("output must be valid UTF-8")
 	}
 }
 
