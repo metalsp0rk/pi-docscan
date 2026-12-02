@@ -628,7 +628,7 @@ func TestSettingsRendersAndRescans(t *testing.T) {
 	h.waitFor("settings", func(s app.Snapshot) bool { return s.SettingsOpen })
 	// The scanner card is the first list item, so it lays out: press Rescan.
 	h.render()
-	h.st.settings.rescan.Click()
+	h.st.settings.device.rescan.Click()
 	h.waitFor("rescan settled", func(s app.Snapshot) bool { return s.Scanner.Available })
 	h.render()
 	h.st.settings.back.Click()

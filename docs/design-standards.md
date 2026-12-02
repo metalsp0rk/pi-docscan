@@ -57,6 +57,12 @@ this file changed in the same PR first.
   an unpinned column with `Flexed` rows measures the whole window and
   starves its siblings to zero. Fixed columns set `Min.X == Max.X`
   before laying children out (`shellActions` pins `scanW`).
+- **`widget.List` gives elements unbounded width.** Anything doing
+  width math inside a list must see the viewport width, captured
+  outside the list and clamped back in (`settingsScroll`'s `vpW`);
+  otherwise a chip row computes a 333k-pixel cell and paints one
+  page-wide strip. The Settings geometry test fails on any primary
+  run wider than a generous cell.
 - **Fixed cell width beats per-row stretching.** The page-size block
   lays chips on cells of row-width ÷ `sizePerRow` (3), remainder padded
   empty: short rows keep chips at grid width. A lone stretched chip
@@ -98,3 +104,7 @@ this file changed in the same PR first.
   skip must probe BEFORE doing work: a GL-gated test that skipped
   mid-scan turned a clean skip into a cleanup failure. Skips must be
   side-effect-free.
+- **Async completions wake through `invalidate()`.** It is nil-safe;
+  the raw window `wake` is not, and a goroutine that panics on a
+  harness frame kills an unrelated test. No UI goroutine may call
+  `a.wake` directly.

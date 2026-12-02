@@ -382,8 +382,16 @@ func (c *Controller) Start(ctx context.Context) error {
 }
 
 // SetScanner updates the discovered scanner (startup checks and Settings
-// rescan funnel here).
+// rescan funnel here). A caller that leaves State zero gets the honest
+// derivation from Available; "Unknown" then only ever means "never probed".
 func (c *Controller) SetScanner(info ScannerInfo) {
+	if info.State == ScannerUnknown {
+		if info.Available {
+			info.State = ScannerReady
+		} else {
+			info.State = ScannerNotReady
+		}
+	}
 	c.mu.Lock()
 	c.scanner = info
 	c.mu.Unlock()

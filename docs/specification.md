@@ -145,21 +145,42 @@ One line: sent, or saved and waiting. Then return to Ready after a few seconds (
 
 Reachable from the gear on Ready. It may use a keyboard later. v1 does not need one for scanning, and free-text setup is the YAML file, edited over SSH or another channel the operator already has.
 
-Settings can:
+Settings is four tabs under the header (issue #58); Back always leaves
+Settings, and a sub-menu's Back returns to its tab.
 
-- Choose the default destination and profile.
-- Test a destination ("send a one-page sample" is optional; "check that the host answers" is required for paperless and SFTP).
-- Toggle deskew, sharpen, and text recognition on a profile (each a separate padded row), and pick its named page size, mode, and resolution from short lists (200, 300, 600), rendered as the same fixed-width 3-wide chip grid the Ready screen uses. Not a free numeric field.
-- Show the discovered scanner, and rescan for devices.
-- Show the queue and retry or discard a job.
-- Manage profiles (issue #58): **New** copies the current settings into a
-  new panel profile, **Delete** removes one (with a confirmation the UI
-  owns; a deleted YAML profile stays deleted via a tombstone), **Apply**
-  activates the selection, and **Update** saves the current settings into
-  it so edits survive restart. Panel-managed profiles and explicit
-  Updates live in the state database and overlay the YAML list; the YAML
-  file itself is never written by the panel. The last profile cannot be
-  deleted.
+**Device.** The connected scanner's name (or "None") with an honest
+status: **Ready**, **Not ready**, or **Error**. Below, the detected and
+configured devices; tap selects one. **Retry** re-probes the current
+choice, **Re-scan** re-enumerates devices, and **Service restart**
+restarts `scanner.services` (an honest sentence when none are
+configured).
+
+**Pipeline.** One padded row per stage — Deskew, Sharpen, Text
+recognition — with an on/off toggle and an **Options** button opening
+that stage's sub-menu (back returns to this tab). Edits land on the
+profile Ready is scanning with, and the card says so. OCR's sub-menu
+picks Auto/On/Off; a stage with no real options says so instead of
+inventing knobs (#60 tracks adding any).
+
+**Destinations.** Tap selects the destination; **Test** answers "does
+the host respond" (required for paperless and SFTP; a path has no host
+to answer); **Make default** sets what a fresh boot pre-selects.
+
+**Profiles.** A scrollable list (tap selects; the active profile is
+marked) with **New**, **Delete**, **Apply**, **Update**. New copies the
+current settings into a panel profile; Delete asks for confirmation
+first, and a deleted YAML profile stays deleted via a tombstone; Apply
+activates the selection; Update saves the current settings into it so
+they survive restart. Below the list, the selected profile's page size,
+mode, and resolution come from the same fixed-width 3-wide chip grid the
+Ready screen uses (200, 300, 600 — never a free numeric field).
+Panel-managed profiles and explicit Updates live in the state database
+and overlay the YAML list; the YAML file itself is never written by the
+panel. Panel profiles persist every edit; a YAML profile keeps edits for
+the session until Update. The last profile cannot be deleted.
+
+The queue lives on Ready (badge → sheet with retry/discard), not in
+Settings.
 
 Creating a destination or a password stays a YAML change. A new profile
 name is typed only once the on-screen keyboard (#59) exists; until then
