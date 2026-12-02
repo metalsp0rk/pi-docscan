@@ -188,6 +188,62 @@ func (c *Controller) TestDestination(ctx context.Context, name string) error {
 	return c.deps.TestDest(ctx, *found)
 }
 
+// PipelineParams is the Pipeline tab's knob read (issue #60), zeroed
+// to honest defaults when YAML never set them.
+func (c *Controller) PipelineParams() (deskewRange float64, sharpenStrength string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	deskewRange = c.cfg.Pipeline.DeskewAngleRange
+	if deskewRange <= 0 {
+		deskewRange = 10
+	}
+	sharpenStrength = c.cfg.Pipeline.SharpenStrength
+	if sharpenStrength == "" {
+		sharpenStrength = "default"
+	}
+	return deskewRange, sharpenStrength
+}
+
+// SetDeskewRange moves the deskew ± search range (issue #60). Only the
+// offered set is accepted — the same list the panel shows. The change
+// is runtime state: it applies to the next scan and resets to YAML on
+// restart (the panel never writes YAML).
+func (c *Controller) SetDeskewRange(v float64) error {
+	ok := false
+	for _, a := range config.DeskewRanges {
+		if a == v {
+			ok = true
+		}
+	}
+	if !ok {
+		return fmt.Errorf("app: deskew range must be one of 2, 5, 10, 15; got %v", v)
+	}
+	c.mu.Lock()
+	c.cfg.Pipeline.DeskewAngleRange = v
+	c.mu.Unlock()
+	c.notify()
+	return nil
+}
+
+// SetSharpenStrength sets the unsharp strength word ("gentle",
+// "default", "strong"). Runtime-only, like SetDeskewRange.
+func (c *Controller) SetSharpenStrength(s string) error {
+	ok := false
+	for _, w := range config.SharpenStrengths {
+		if w == s {
+			ok = true
+		}
+	}
+	if !ok {
+		return fmt.Errorf("app: sharpen strength must be gentle, default, or strong; got %q", s)
+	}
+	c.mu.Lock()
+	c.cfg.Pipeline.SharpenStrength = s
+	c.mu.Unlock()
+	c.notify()
+	return nil
+}
+
 // SetProfileSource pins or clears a profile's scan source (issue #75).
 // "" / "auto" clear the pin (the intent matrix decides again). A real
 // pin is accepted only when the CONNECTED device reports that source —

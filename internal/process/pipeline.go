@@ -63,6 +63,9 @@ type StageSelection struct {
 	Deskew     bool   // profile deskew on
 	Sharpen    bool   // profile sharpen on
 	PDFTitle   string // PDF metadata title (e.g. the job title)
+	// Pipeline knobs (issue #60): 0 means the built-in defaults.
+	DeskewAngleRange float64 // ± search degrees
+	SharpenAmount    float64 // unsharp strength
 }
 
 // SelectStages returns the ordered built-in stage list selected by the
@@ -75,13 +78,17 @@ type StageSelection struct {
 func SelectStages(sel StageSelection, pdfAvailable bool, log func(msg string)) []Stage {
 	stages := make([]Stage, 0, 3)
 	if sel.Deskew {
-		stages = append(stages, DeskewStage{Enabled: true, Logger: log})
+		stages = append(stages, DeskewStage{Enabled: true, Logger: log, AngleRange: sel.DeskewAngleRange})
 	}
 	if sel.Sharpen {
+		amount := sel.SharpenAmount
+		if amount <= 0 {
+			amount = SharpenDefaultAmount
+		}
 		stages = append(stages, SharpenStage{
 			Enabled: true,
 			Radius:  SharpenDefaultRadius,
-			Amount:  SharpenDefaultAmount,
+			Amount:  amount,
 		})
 	}
 	stages = append(stages, PDFStage{

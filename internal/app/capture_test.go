@@ -230,3 +230,29 @@ func TestNewProfileNamedTrimsAndRejects(t *testing.T) {
 		t.Fatal("over-long name must be refused")
 	}
 }
+
+// Issue #60: pipeline knobs on the controller — honest defaults, the
+// offered set only, live config mutation the next job reads.
+func TestPipelineKnobSetters(t *testing.T) {
+	c := newViewController(t, twoProfilesYAML)
+	r, s := c.PipelineParams()
+	if r != 10 || s != "default" {
+		t.Fatalf("defaults = %v/%q, want 10/default", r, s)
+	}
+	if err := c.SetDeskewRange(7); err == nil {
+		t.Fatal("a range off the offered set must be refused")
+	}
+	if err := c.SetSharpenStrength("turbo"); err == nil {
+		t.Fatal("a strength off the offered set must be refused")
+	}
+	if err := c.SetDeskewRange(2); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.SetSharpenStrength("gentle"); err != nil {
+		t.Fatal(err)
+	}
+	r, s = c.PipelineParams()
+	if r != 2 || s != "gentle" {
+		t.Fatalf("after set: %v/%q, want 2/gentle", r, s)
+	}
+}

@@ -732,3 +732,90 @@ func TestKeyboardRename(t *testing.T) {
 		t.Fatalf("renamed label missing: %v", h.ctrl.Snapshot().Profiles)
 	}
 }
+
+// --- pipeline knobs (issue #60) ---
+
+func TestPipelineDeskewKnob(t *testing.T) {
+	h := newHarness(t)
+	openSettings(t, h)
+	h.st.settings.tab = tabPipeline
+	h.render()
+	h.render()
+
+	p := &h.st.settings.pipeline
+	p.optsDeskew.Click()
+	h.render()
+	h.render()
+	p.knobBtn.Click()
+	h.render()
+	h.render()
+	if !p.dd.open || p.ddKind != 1 {
+		t.Fatal("the range row must open the range dropdown")
+	}
+	idx := -1
+	for i, o := range p.dd.list {
+		if o.ID == "2" {
+			idx = i
+		}
+	}
+	if idx < 0 {
+		t.Fatalf("offered ranges: %+v", p.dd.list)
+	}
+	p.dd.rows[idx].Click()
+	h.render()
+	p.dd.confirm.Click()
+	h.render()
+	r, _ := h.ctrl.PipelineParams()
+	if r != 2 {
+		t.Fatalf("range after ✓ = %v, want 2", r)
+	}
+}
+
+func TestPipelineSharpenKnob(t *testing.T) {
+	h := newHarness(t)
+	openSettings(t, h)
+	h.st.settings.tab = tabPipeline
+	h.render()
+	h.render()
+
+	p := &h.st.settings.pipeline
+	p.optsSharpen.Click()
+	h.render()
+	h.render()
+	p.knobBtn.Click()
+	h.render()
+	h.render()
+	if !p.dd.open || p.ddKind != 2 {
+		t.Fatal("the strength row must open the strength dropdown")
+	}
+	_, before := h.ctrl.PipelineParams()
+	for i, o := range p.dd.list {
+		if o.ID != before {
+			p.dd.rows[i].Click()
+			break
+		}
+	}
+	h.render()
+	p.dd.confirm.Click()
+	h.render()
+	_, s := h.ctrl.PipelineParams()
+	if s == before {
+		t.Fatalf("strength unchanged: %q", s)
+	}
+	// ✕ path: open, toggle, cancel — nothing changes.
+	p.knobBtn.Click()
+	h.render()
+	h.render()
+	for i, o := range p.dd.list {
+		if o.ID != s {
+			p.dd.rows[i].Click()
+			break
+		}
+	}
+	h.render()
+	p.dd.cancel.Click()
+	h.render()
+	if _, after := h.ctrl.PipelineParams(); after != s {
+		t.Fatalf("✕ must keep the strength: %q -> %q", s, after)
+	}
+}

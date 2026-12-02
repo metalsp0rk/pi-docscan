@@ -58,6 +58,15 @@ type DeskewResult struct {
 // and confidence whenever rotation changed the image OR when the page was
 // returned unchanged (spec § Deskew: "log that").
 func Deskew(img *image.RGBA, logger func(msg string)) (DeskewResult, error) {
+	return DeskewWith(img, 0, logger)
+}
+
+// DeskewWith is Deskew with a ± search range in degrees (issue #60's
+// pipeline knob): a narrow range fixes small tilts fast and cannot
+// "find" a tilt it was not asked to look for; range<=0 means the
+// default. Confidence thresholds are unchanged — only the sweep bounds
+// move.
+func DeskewWith(img *image.RGBA, rangeDeg float64, logger func(msg string)) (DeskewResult, error) {
 	if img == nil {
 		return DeskewResult{}, fmt.Errorf("process: deskew called with a nil image")
 	}
@@ -72,8 +81,11 @@ func Deskew(img *image.RGBA, logger func(msg string)) (DeskewResult, error) {
 		}
 	}
 
+	if rangeDeg <= 0 {
+		rangeDeg = DeskewDefaultAngleRange
+	}
 	gray := Gray(img)
-	bestAngle, bestRatio := findBestAngle(gray)
+	bestAngle, bestRatio := findBestAngle(gray, rangeDeg)
 	straightRatio := confidenceOf(grayProjection(gray))
 	improvement := 0.0
 	if bestRatio > 0 {
@@ -97,11 +109,11 @@ func Deskew(img *image.RGBA, logger func(msg string)) (DeskewResult, error) {
 	return DeskewResult{Rotated: rotated, Angle: bestAngle, Confidence: improvement, Changed: true}, nil
 }
 
-// findBestAngle sweeps candidate angles over the default range, then refines
+// findBestAngle sweeps candidate angles over the given ± range, then refines
 // once around the best coarse hit. It returns the winning angle (degrees,
 // clockwise-positive in image space) and the winning ratio.
-func findBestAngle(gray *image.RGBA) (angle float64, ratio float64) {
-	for candidate := -DeskewDefaultAngleRange; candidate <= DeskewDefaultAngleRange+1e-9; candidate += DeskewDefaultStep {
+func findBestAngle(gray *image.RGBA, rangeDeg float64) (angle float64, ratio float64) {
+	for candidate := -rangeDeg; candidate <= rangeDeg+1e-9; candidate += DeskewDefaultStep {
 		r := confidenceOf(grayProjection(rotateImage(gray, candidate)))
 		if r > ratio {
 			ratio = r
