@@ -197,6 +197,64 @@ func (cb *chipBar) layout(th *material.Theme, gtx layout.Context, opts []string,
 	return dims, chosen
 }
 
+// chipGrid lays opts out as rows of perRow FIXED-WIDTH cells: a cell is
+// always row-width ÷ perRow, so a short last row never stretches its
+// lone chip across the panel (design standards: fixed cell width beats
+// per-row stretching). bars supplies one chipBar per row and must have
+// at least ceil(len(opts)/perRow) entries; the caller truncates opts to
+// len(bars)*perRow when a hard cap applies. disable mutes every cell
+// and drains its clicks. Returns the index into opts tapped this frame,
+// or -1. The Ready page-size block and the Settings short lists share
+// this one grid: the same control, the same cells, everywhere.
+func chipGrid(th *material.Theme, gtx layout.Context, bars []chipBar, opts []string, current string, perRow int, disable bool) (layout.Dimensions, int) {
+	rows := (len(opts) + perRow - 1) / perRow
+	if rows == 0 {
+		rows = 1
+	}
+	if len(bars) < rows {
+		rows = len(bars)
+	}
+	chosen := -1
+	outer := layout.Flex{Axis: layout.Vertical}
+	children := make([]layout.FlexChild, 0, rows)
+	for r := 0; r < rows; r++ {
+		lo := r * perRow
+		hi := lo + perRow
+		if hi > len(opts) {
+			hi = len(opts)
+		}
+		row := opts[lo:hi]
+		bars[r].disable = disable
+		children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			if full := gtx.Constraints.Max.X; full > 0 {
+				cell := gtx
+				cell.Constraints.Max.X = full * len(row) / perRow
+				d, i := bars[r].layout(th, cell, row, current)
+				if len(row) < perRow && full > d.Size.X {
+					tail := layout.Flex{Axis: layout.Horizontal}
+					d = tail.Layout(gtx,
+						layout.Rigid(func(gtx layout.Context) layout.Dimensions { return d }),
+						layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+							return layout.Dimensions{}
+						}),
+					)
+				}
+				if i >= 0 {
+					chosen = lo + i
+				}
+				return d
+			}
+			d, i := bars[r].layout(th, gtx, row, current)
+			if i >= 0 {
+				chosen = lo + i
+			}
+			return d
+		}))
+	}
+	dims := outer.Layout(gtx, children...)
+	return dims, chosen
+}
+
 // stateText renders a tri-state stage mark for labels.
 func stateText(t apppkg.TriState) (string, color.NRGBA) {
 	switch t {

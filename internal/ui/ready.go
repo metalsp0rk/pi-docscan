@@ -115,63 +115,22 @@ func (a *App) shellChoices(th *material.Theme, pst *readyState, gtx layout.Conte
 // selects the profile carrying that size.
 func (a *App) sizeChips(th *material.Theme, pst *readyState, gtx layout.Context, sizes []app.PageSizeOption, busy bool) layout.Dimensions {
 	shown := sizes
-	if len(shown) > sizePerRow*sizeRowsMax {
-		shown = shown[:sizePerRow*sizeRowsMax]
+	if len(shown) > sizePerRow*len(pst.sizeRows) {
+		shown = shown[:sizePerRow*len(pst.sizeRows)]
 	}
-	rows := (len(shown) + sizePerRow - 1) / sizePerRow
-	if rows == 0 {
-		rows = 1
+	opts := make([]string, 0, len(shown))
+	current := ""
+	for _, sz := range shown {
+		opts = append(opts, sz.Label)
+		if sz.Selected {
+			current = sz.Label
+		}
 	}
-	outer := layout.Flex{Axis: layout.Vertical}
-	children := make([]layout.FlexChild, 0, rows)
-	for r := 0; r < rows; r++ {
-		r := r
-		children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			lo := r * sizePerRow
-			hi := lo + sizePerRow
-			if hi > len(shown) {
-				hi = len(shown)
-			}
-			opts := make([]string, 0, hi-lo)
-			current := ""
-			for _, s := range shown[lo:hi] {
-				opts = append(opts, s.Label)
-				if s.Selected {
-					current = s.Label
-				}
-			}
-			pst.sizeRows[r].disable = busy
-			// Fix the cell width to the FULL grid width divided by
-			// sizePerRow, then pad the row's remainder with empty
-			// space: a 4-chip grid's last row of 1 must not stretch
-			// that one chip across the whole panel.
-			full := gtx.Constraints.Max.X
-			if full > 0 {
-				cell := gtx
-				cell.Constraints.Max.X = full * len(opts) / sizePerRow
-				d, i := pst.sizeRows[r].layout(th, cell, opts, current)
-				if len(opts) < sizePerRow && full > d.Size.X {
-					tail := layout.Flex{Axis: layout.Horizontal}
-					d = tail.Layout(gtx,
-						layout.Rigid(func(gtx layout.Context) layout.Dimensions { return d }),
-						layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-							return layout.Dimensions{}
-						}),
-					)
-				}
-				if i >= 0 {
-					_ = a.ctrl.SelectPageSize(shown[lo+i].Size)
-				}
-				return d
-			}
-			d, i := pst.sizeRows[r].layout(th, gtx, opts, current)
-			if i >= 0 {
-				_ = a.ctrl.SelectPageSize(shown[lo+i].Size)
-			}
-			return d
-		}))
+	d, i := chipGrid(th, gtx, pst.sizeRows[:], opts, current, sizePerRow, busy)
+	if i >= 0 {
+		_ = a.ctrl.SelectPageSize(shown[i].Size)
 	}
-	return outer.Layout(gtx, children...)
+	return d
 }
 
 // sidesLabel and pagesLabel are the panel's exact spec words; pure so the

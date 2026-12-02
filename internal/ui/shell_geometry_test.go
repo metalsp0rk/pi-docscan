@@ -95,10 +95,11 @@ func (s *shot) isNear(x, y int, col [3]int, tol int) bool {
 }
 
 var (
-	rgbPrimary = [3]int{0x7a, 0xa2, 0xf7}
-	rgbDanger  = [3]int{0xf7, 0x76, 0x8e}
-	rgbSurface = [3]int{0x24, 0x28, 0x3b}
-	rgbInk     = [3]int{0xa9, 0xb1, 0xd6}
+	rgbPrimary  = [3]int{0x7a, 0xa2, 0xf7}
+	rgbDanger   = [3]int{0xf7, 0x76, 0x8e}
+	rgbSurface  = [3]int{0x24, 0x28, 0x3b}
+	rgbInk      = [3]int{0xa9, 0xb1, 0xd6}
+	rgbPanelBg2 = [3]int{0x1a, 0x1b, 0x26}
 )
 
 // rightBox is where the action column lives on the 800×480 shell: the
@@ -175,4 +176,34 @@ func TestBusyShellGeometryAbortOnTheRight(t *testing.T) {
 	// Abort is what the busy shell advertises, so use it.
 	h.st.ready.abort.Click()
 	h.waitFor("Ready after abort", func(s app.Snapshot) bool { return s.Screen == app.ScreenReady })
+}
+
+// TestSettingsGeometryBackIsSeparated: the Settings header's Back button
+// must paint its own surface card in the upper-right corner, separated
+// from the title (chipPad rule), and the section cards must span the
+// column full-width below the header.
+func TestSettingsGeometryBackIsSeparated(t *testing.T) {
+	gl := glWindow(t)
+	defer gl.Release()
+	h := newHarness(t)
+	h.waitFor("Ready", func(s app.Snapshot) bool { return s.Screen == app.ScreenReady })
+	h.ctrl.OpenSettings()
+
+	s := shellScreenshot(t, h, gl)
+
+	// Back: a surface card hugging the upper-right corner.
+	if n := s.countNear(px-260, 12, px-8, 70, rgbSurface, 8); n < 3000 {
+		t.Errorf("Back button surface px = %d, want a real card in the upper right", n)
+	}
+	// The title area left of it must stay bg (separation, not one bar).
+	if n := s.countNear(20, 12, 300, 70, rgbPanelBg2, 6); n < 5000 {
+		t.Errorf("title row left of Back has only %d bg px: title and Back may be fusing", n)
+	}
+	// First section card spans the column: surface on BOTH sides of the
+	// midline just under the header.
+	for _, band := range [][4]int{{20, 80, 380, 150}, {420, 80, 780, 150}} {
+		if n := s.countNear(band[0], band[1], band[2], band[3], rgbSurface, 8); n < 4000 {
+			t.Errorf("section card missing in band %v (surface px %d)", band, n)
+		}
+	}
 }

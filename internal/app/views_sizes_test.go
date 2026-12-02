@@ -185,3 +185,18 @@ func TestSettingsShortListMatchesValidator(t *testing.T) {
 		t.Error("id must be rejected by the settings short list")
 	}
 }
+
+func TestExportedLabelsArePanelWords(t *testing.T) {
+	if got := PageSizeLabel("card"); got != "Business card" {
+		t.Errorf("PageSizeLabel(card) = %q", got)
+	}
+	if got := PageSizeLabel("letter"); got != "Letter" {
+		t.Errorf("PageSizeLabel(letter) = %q", got)
+	}
+	if got := PageSizeLabel("customx"); got != "Customx" {
+		t.Errorf("unknown sizes capitalize honestly, got %q", got)
+	}
+	if got := ModeLabel("gray"); got != "Gray" {
+		t.Errorf("ModeLabel(gray) = %q", got)
+	}
+}
