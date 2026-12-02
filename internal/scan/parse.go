@@ -308,7 +308,15 @@ func containsInt(list []int, n int) bool {
 func (c *Capabilities) parseGeometry(line string) {
 	lower := strings.ToLower(line)
 	if i := strings.Index(lower, "high"); i >= 0 {
-		if w, h, unit, ok := parseGeometryPair(strings.TrimSpace(line[i+len("high"):])); ok {
+		rest := strings.TrimSpace(line[i+len("high"):])
+		// Strip the "low ..." tail before parsing the pair (issue #46):
+		// a backend that prints the whole pair on one line puts the
+		// high pair first, and losing it degrades the bed-size check
+		// to unknown.
+		if j := strings.Index(strings.ToLower(rest), "low"); j >= 0 {
+			rest = strings.TrimSpace(rest[:j])
+		}
+		if w, h, unit, ok := parseGeometryPair(rest); ok {
 			c.BedWidth, c.BedHeight, c.BedUnit = w, h, unit
 			if c.Unit == "" {
 				c.Unit = unit
