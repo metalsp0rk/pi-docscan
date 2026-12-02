@@ -86,3 +86,11 @@ this file changed in the same PR first.
   column, Abort is red there while busy, and the status strip spans the
   bottom edge. New layout claims need a pixel assertion that fails
   without them.
+- **No test strands a scan.** The harnesses (app and ui) drain the
+  controller — wait for `BusyNone`, no prompt — before cleanup; cleanups
+  are LIFO, so the drain runs before `t.TempDir` removes the spool. A
+  test that ends during `Working` lets the scan goroutine write pages
+  into a deleted temp dir, and the fixture's (correct) panic kills the
+  whole package — this is exactly how CI once died. Tests that reach
+  `Working` explicitly reach a terminal state too (usually by tapping
+  the same Abort the shell advertises).
