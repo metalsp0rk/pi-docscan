@@ -210,9 +210,7 @@ keyboard prefilled with the current name and renames in place; a YAML
 profile keeps the rename for the session until Update. Delete asks for
 confirmation first, and a deleted YAML profile stays deleted via a
 tombstone; Apply activates the selection; Update saves the current
-settings into it so they survive restart. Below the list, the selected profile's page size,
-mode, and resolution come from a fixed-width 3-wide chip grid
-(200, 300, 600 — never a free numeric field).
+settings into it so they survive restart.
 The device object behind the Device and Capture tabs holds, per
 discovered device, its name and — when `scanimage -A` answered — its
 sources, modes, resolutions and page sizes. Nothing in the panel asks
@@ -223,6 +221,21 @@ Panel-managed profiles and explicit Updates live in the state database
 and overlay the YAML list; the YAML file itself is never written by the
 panel. Panel profiles persist every edit; a YAML profile keeps edits for
 the session until Update. The last profile cannot be deleted.
+
+**Log.** The service's own lines — job transitions, destination
+results, device probes, stage notes — newest first, read from a
+fixed-size in-memory ring (issue #66). The ring is fed ONLY by the
+logging sink (§ Logging); the tab is a viewer and cannot feed itself:
+a rendered line is not an event, and anything emitted from the log
+view's own path carries the reserved `ui.log:` category, which the
+sink keeps out of the ring (the journal still records it). **Show**
+sets the verbosity floor — Normal hides debug lines, Debug shows them
+— as a dropdown popup; **Clear** empties the in-memory window (the
+journal on disk keeps everything, and the tab says so); paging uses
+page buttons, never a drag claim, so taps stay alive on touch. When
+the caps had to drop lines the tab reports the count honestly. The
+Log tab belongs to Settings and never appears on Ready, Working, or
+Check.
 
 The queue lives on Ready (badge → sheet with retry/discard), not in
 Settings.
@@ -740,6 +753,15 @@ Dependencies are explicit. The app controller receives interfaces for capture, s
 Errors are returned, not panics, except for programmer errors in initialization of tables that cannot fail in production. The panel receives an error code and a sentence. It does not receive `err.Error()` from `net/http` or from `scanimage` stderr verbatim.
 
 Logging levels: debug for argv and HTTP status, info for job started, page count, destination name, and final state, warning for a skipped stage or a retry, error for a failed job. Debug is off in the appliance unit.
+
+The same lines also pour into the panel's in-memory ring (issue #66,
+§ Settings → Log): 500 lines, overflow drops the OLDEST, a per-second
+rate cap refuses new lines from runaway writers rather than blocking
+them, and the whole ring is fed at the one logging sink every
+subsystem already funnels through. The reserved `ui.log:` category is
+filtered out of the ring at that sink, so the Log view can never feed
+itself. Whatever the sanitizer strips upstream of the sink stays
+stripped — secrets never reach the ring (§ Security).
 
 ### Tests
 

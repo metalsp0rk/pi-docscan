@@ -247,7 +247,10 @@ type Deps struct {
 	RestartServices func(ctx context.Context, services []string) []ServiceOutcome
 	Now             func() time.Time
 	Log             func(level, msg string)
-	Notify          func() // wakes the panel to re-render; may be called from any goroutine
+	// LogBuf is the in-memory ring the Log tab reads (issue #66).
+	// cmd wires it at the logging sink; nil disables the tab's data.
+	LogBuf *LogBuf
+	Notify func() // wakes the panel to re-render; may be called from any goroutine
 }
 
 // Controller is the screen state machine. Exported methods are safe from
@@ -1238,6 +1241,51 @@ func (c *Controller) logf(level, format string, args ...any) {
 	if c.deps.Log != nil {
 		c.deps.Log(level, fmt.Sprintf(format, args...))
 	}
+}
+
+// LogLines is the Log tab's read (issue #66): the whole ring window,
+// newest first, debug hidden unless floor is "debug". Cache-only: it
+// copies the ring under its own lock and never blocks a writer. The
+// cap IS the ring size, so the tab's "last 500 lines" sentence is
+// literally true.
+func (c *Controller) LogLines(floor string) []LogEntry {
+	if c.deps.LogBuf == nil {
+		return nil
+	}
+	return c.deps.LogBuf.Snapshot(floor, logRingSize)
+}
+
+// LogDropped counts lines the caps refused (overflow + rate cap) —
+// the tab shows this honestly instead of pretending the window is all.
+func (c *Controller) LogDropped() int64 {
+	if c.deps.LogBuf == nil {
+		return 0
+	}
+	return c.deps.LogBuf.Dropped()
+}
+
+// LogSeq bumps on every log change; the panel wakes frames on a diff
+// (issue #66) and stays quiet otherwise.
+func (c *Controller) LogSeq() int64 {
+	if c.deps.LogBuf == nil {
+		return 0
+	}
+	return c.deps.LogBuf.Seq()
+}
+
+// ClearLog empties the in-memory ring (Log tab's Clear). The service
+// journal keeps everything; this only clears the panel's window.
+func (c *Controller) ClearLog() int {
+	if c.deps.LogBuf == nil {
+		return 0
+	}
+	n := c.deps.LogBuf.Clear()
+	c.notify()
+	// Worth a journal line, and ONLY a journal line: the ui.log
+	// category is filtered out of the ring (issue #66), so this can
+	// never loop through the tab that shows it.
+	c.logf("info", "%s cleared the in-memory log window (%d lines)", LogUICategory, n)
+	return n
 }
 
 func (c *Controller) notify() {

@@ -42,6 +42,7 @@ type harness struct {
 	a    *App
 	st   *panelState
 
+	logBuf    *app.LogBuf // the Log tab's ring (issue #66), fed by Deps.Log
 	db        *jobs.Store
 	deliverer *scriptedDeliverer
 	frame     *op.Ops
@@ -108,6 +109,9 @@ state:
 	t.Cleanup(func() { store.Close() })
 
 	del := &scriptedDeliverer{}
+	// Same single-sink contract as the appliance: Deps.Log is the
+	// feed, the ring is the Log tab's read-only window.
+	logBuf := app.NewLogBuf()
 	// Device enumeration stub, gated: a refresh only completes once the
 	// test hands it a token. Buffer 1; tests seed or hold as needed.
 	devGate := make(chan struct{}, 1)
@@ -138,7 +142,9 @@ state:
 				Sources:     []string{"Flatbed", "ADF"},
 			}}}
 		},
-		Now: time.Now,
+		Now:    time.Now,
+		LogBuf: logBuf,
+		Log:    func(level, msg string) { logBuf.Add(level, msg) },
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -165,7 +171,7 @@ state:
 		t.Logf("harness drain: controller still busy/prompting at cleanup deadline")
 	})
 
-	return &harness{t: t, cfg: cfg, ctrl: ctrl, a: a, st: newPanelState(), db: store, deliverer: del, frame: new(op.Ops), devGate: devGate}
+	return &harness{t: t, cfg: cfg, ctrl: ctrl, a: a, st: newPanelState(), logBuf: logBuf, db: store, deliverer: del, frame: new(op.Ops), devGate: devGate}
 }
 
 // scriptedCapture spools two placeholder pages. Contents never matter:
