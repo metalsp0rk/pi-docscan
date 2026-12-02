@@ -44,7 +44,10 @@ func (a *App) layoutShell(th *material.Theme, st *panelState, gtx layout.Context
 	case pst.destPicker.open:
 		a.layoutPicker(th, gtx, &pst.destPicker, snap.Destinations, snap.Destination, func(name string) {
 			_ = a.ctrl.SelectDestination(name)
-		}, func() { pst.destPicker.open = false })
+		}, func() {
+			pst.destPicker.open = false
+			a.invalidate() // local state: wake the panel
+		})
 		return
 	case pst.queueSheet.open:
 		a.layoutQueueSheet(th, st, gtx)
@@ -197,6 +200,7 @@ func (a *App) shellActions(th *material.Theme, pst *readyState, gtx layout.Conte
 					d, clicked := tapButton(th, gtx, &pst.dest, label+"  ›", T.surface, T.text, sizeBodySp)
 					if clicked {
 						pst.destPicker.open = true
+						a.invalidate() // local state: wake the panel
 					}
 					return d
 				}
@@ -210,6 +214,7 @@ func (a *App) shellActions(th *material.Theme, pst *readyState, gtx layout.Conte
 						d, clicked := tapButton(th, gtx, &pst.queue, "Queue: "+itoa(snap.QueueCount), T.surface, T.text, sizeBodySp)
 						if clicked {
 							pst.queueSheet.open = true
+							a.invalidate() // local state: wake the panel
 						}
 						return d
 					}))

@@ -108,3 +108,11 @@ this file changed in the same PR first.
   the raw window `wake` is not, and a goroutine that panics on a
   harness frame kills an unrelated test. No UI goroutine may call
   `a.wake` directly.
+- **Local writes wake too.** Only controller changes fire `notify()`;
+  tab indices, selections, dialogs, and sheet/picker flags are UI-local,
+  and the frame that CONSUMES the tap has already committed to painting
+  the old state. Every local write must invalidate — Settings does it
+  with a whole-screen signature diff (`settingsSig`) so no future card
+  can forget, and idle frames provably do NOT wake (the wake-loop
+  guard). Harnesses render manually and hide this bug; the wake-count
+  tests are the proof.
