@@ -671,6 +671,9 @@ A share listed in fstab needs no helper. The `path` destination does not know wh
 
 The service drops to `docscan` before cage opens the display. It does not run as root.
 
+On the appliance image these paths live on a data filesystem that a
+re-image leaves in place (§ Appliance image → Updates).
+
 ## Build and install
 
 Supported targets for v1:
@@ -694,12 +697,82 @@ Runtime packages, installed by the distro, not vendored:
 | seatd | yes | DRM and input seat without a desktop login. |
 | wayland, mesa / GLES | yes | Gio's Linux backend. |
 | sane-backends, which provides `scanimage` | yes, for scanning | Capture. |
+| SANE `net:` frontend to a driver sidecar | no | Only on arm64 appliances, for a scanner whose vendor driver is x86-only (§ Appliance image). Still one `scanimage` to the app. |
 | tesseract and language data | no | OCR stage. |
 | cifs-utils, nfs-utils | no | Only if a share destination is mounted by this host. |
 
 No container image is built. No Dockerfile is added "for convenience." Packaging is a tarball of the binary plus the `init/` scripts, or a distro package later. The tarball is enough for v1.
 
 Fonts: Gio needs to draw text. Ship one open font in the repository and load it from disk next to the binary or from `/usr/share/docscan/fonts`. Do not depend on fontconfig finding a suitable face. A missing font is a startup error, not a fallback to an unreadable default.
+
+## Appliance image
+
+The product ships as an SD-card image for the Raspberry Pi 3B, 4, and
+5 (§ Build and install stays the build matrix: the image consumes its
+musl-arm64 tarball artifact, it is not a third build). One universal
+image for all three boards — the board is picked by firmware/DTB at
+boot; the artifact is named by app version and build profile, never
+by board. SD cards are 16 GB or larger.
+
+**Base.** Alpine aarch64 with OpenRC is the acceptance target: it
+packages every runtime row above (cage, seatd, wayland/mesa,
+sane-backends, tesseract and language data, mount helpers) plus
+NetworkManager and Raspberry Pi boot firmware, and the OpenRC units
+(§ Display and service) already speak its supervisor. Ubuntu
+(systemd) is a documented fallback recipe, not a second pipeline for
+v1. A distro package stays deferred (§ Deferred); the image consumes
+the tarball, which does not change that.
+
+**Contents.** The tarball's files at the § Accounts and paths
+locations; the panel font at `/usr/share/docscan/fonts`; the
+`init/openrc` units; the runtime packages from the § Build and
+install table, pinned by version; nothing else. No container image,
+no Dockerfile (§ Build and install). Scanner driver code — which is
+always a SANE backend, never an SDK linked into the app
+(§ Limitations) — is a runtime artifact with its own section below,
+and vendor bytes never enter the app's build.
+
+**Provisioning.** One idempotent script, derived from the § Install
+sketch, runs identically inside the image build and at first boot:
+two provisioning paths drift. The image is built from a pinned app
+version plus a pinned package list, is reproducible, and gets a
+published digest. Secrets are never baked in: `/etc/docscan/environment`
+starts as an empty `0600` file and the operator injects it after boot
+(§ Security — config references variable names only). No SSH key, no
+password, no token, and no host key ever ships inside an image.
+
+**First boot.** Multi-user, no display manager (§ Seat). Operator
+inputs — an SSH public key, the network connection, the environment
+file — are injected outside the image. **Dev** builds enable `sshd`
+with a per-build random password printed to the build log only.
+**Release** builds ship `sshd` disabled and account passwords locked
+until the operator provisions them. Panel-side SSH and network
+control is the #69–#71 stretch; the image contract does not wait for
+it. NetworkManager is the image's network manager so that stretch
+can land later without an OS change.
+
+**Updates.** v1 is re-image: write a new card, swap the card. No A/B
+partitions, no OTA. The partition layout puts `/etc/docscan`,
+`/var/lib/docscan`, and `/var/spool/docscan` on a data filesystem
+that the re-image leaves in place, so settings, state, and history
+survive the swap.
+
+**Scanner drivers on arm64.** The v1 target scanner, the wired-USB
+Brother ADS-1200, has no arm64 vendor driver: brscan5 ships x86
+binaries only, and no upstream SANE backend speaks its dialect
+(#76's research). The image carries the SANE path proven for the
+target model by #78. The planned route is an **x86 sidecar**: a
+pinned, recipe-built amd64 chroot running brscan5 and `saned` under
+`qemu-x86_64` binfmt user-mode emulation, reached by the host
+through SANE's `net:` frontend, with USB access as ordinary file I/O
+to `/dev/bus/usb`. The sidecar is a runtime chroot artifact, not a
+container image; the host — and the app — see one more SANE device
+and nothing else. The app's contract is untouched: `scanimage -L`
+and `-A` parsing, no vendor SDK (§ Scanner, § Limitations). If the
+proof in #78 fails, the honest outcome is "scanner SANE cannot
+drive" — a hardware revisit (§ Scanner), not a silent workaround.
+The ADS-1200's feeder is simplex; the spec's manual and software
+duplex paths (§ Scanner) are that device's only duplex story.
 
 ## Security
 
@@ -728,6 +801,19 @@ Fonts: Gio needs to draw text. Ship one open font in the repository and load it 
 
 Internal errors keep a stable code in the log (`scan_failed`, `dest_unauthorized`, `spool_full`) so support can ask for one word. The panel does not show the code.
 
+## Logging
+
+Logging levels: debug for argv and HTTP status, info for job started, page count, destination name, and final state, warning for a skipped stage or a retry, error for a failed job. Debug is off in the appliance unit.
+
+The same lines also pour into the panel's in-memory ring (issue #66,
+§ Settings → Log): 500 lines, overflow drops the OLDEST, a per-second
+rate cap refuses new lines from runaway writers rather than blocking
+them, and the whole ring is fed at the one logging sink every
+subsystem already funnels through. The reserved `ui.log:` category is
+filtered out of the ring at that sink, so the Log view can never feed
+itself. Whatever the sanitizer strips upstream of the sink stays
+stripped — secrets never reach the ring (§ Security).
+
 ## Code shape
 
 Go layout. Package names are single lowercase words, which is what the Go tools expect. Repository files that are not Go (docs, init scripts, samples) use lowercase-with-dashes.
@@ -751,17 +837,6 @@ docs/specification.md   this file
 Dependencies are explicit. The app controller receives interfaces for capture, stages, and upload. It does not call `exec` or `http` itself. Functions stay small enough to test without scrolling, with 50 lines as the point where a function should be split. No package owns "the application." No global config variable. No mutable shared scanner handle without a mutex or, better, confinement to one goroutine.
 
 Errors are returned, not panics, except for programmer errors in initialization of tables that cannot fail in production. The panel receives an error code and a sentence. It does not receive `err.Error()` from `net/http` or from `scanimage` stderr verbatim.
-
-Logging levels: debug for argv and HTTP status, info for job started, page count, destination name, and final state, warning for a skipped stage or a retry, error for a failed job. Debug is off in the appliance unit.
-
-The same lines also pour into the panel's in-memory ring (issue #66,
-§ Settings → Log): 500 lines, overflow drops the OLDEST, a per-second
-rate cap refuses new lines from runaway writers rather than blocking
-them, and the whole ring is fed at the one logging sink every
-subsystem already funnels through. The reserved `ui.log:` category is
-filtered out of the ring at that sink, so the Log view can never feed
-itself. Whatever the sanitizer strips upstream of the sink stays
-stripped — secrets never reach the ring (§ Security).
 
 ### Tests
 
@@ -791,7 +866,8 @@ A headless subcommand, `docscan --once`, runs one job from a directory of images
 
 ## Deferred
 
-- On-screen keyboard and creating destinations from the panel.
+- Creating destinations from the panel. (The on-screen keyboard exists
+  since #59, for profile names; destination creation may reuse it.)
 - Picking paperless tags per scan.
 - Blank-page skip turned on by default for duplex. The option exists. The default stays off until we have seen real failures.
 - 32-bit ARM as a supported build.
