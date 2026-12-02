@@ -59,6 +59,21 @@ var sizeLabels = map[string]string{
 	"auto":    "Full bed",
 }
 
+// PageSizeLabel is the panel word for a config size key ("letter" →
+// "Letter", "card" → "Business card"). The Ready chips and the Settings
+// short lists show words, never keys (design standards: speak the
+// person's words).
+func PageSizeLabel(size string) string { return sizeLabel(size) }
+
+// ModeLabel is the panel word for a mode key ("color" → "Color").
+func ModeLabel(mode string) string {
+	if mode == "" {
+		return mode
+	}
+	r := []rune(mode)
+	return strings.ToUpper(string(r[:1])) + string(r[1:])
+}
+
 func sizeLabel(size string) string {
 	if l, ok := sizeLabels[size]; ok {
 		return l

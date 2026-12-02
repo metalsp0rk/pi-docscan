@@ -29,13 +29,16 @@ type settingsState struct {
 // settingsProfileState is the profile editor: which existing profile is
 // open, plus the control state.
 type settingsProfileState struct {
-	editing    string
-	chips      chipBar
-	deskew     widget.Clickable
-	sharpen    widget.Clickable
-	text       widget.Clickable
-	size, mode chipBar
-	res        chipBar
+	editing string
+	deskew  widget.Clickable
+	sharpen widget.Clickable
+	text    widget.Clickable
+	// One chipBar per grid row (design standards: fixed 3-wide cells,
+	// shared with the Ready page-size block via chipGrid).
+	nameBars [2]chipBar // up to 6 profiles
+	sizeBars [3]chipBar // up to 9 short-list sizes
+	modeBars [1]chipBar
+	resBars  [1]chipBar
 }
 
 // settingsDestState lists destinations with async test state. Tests answer
@@ -192,21 +195,24 @@ func (a *App) settingsDestinations(th *material.Theme, st *panelState, gtx layou
 						btnChildren := []layout.FlexChild{}
 						if !d.IsDefault {
 							btnChildren = append(btnChildren, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-								dims, clicked := tapButton(th, gtx, &cells.makeDefault, "Make default", T.surface, T.text, sizeSmallSp)
-								if clicked {
-									_ = a.ctrl.SetDefaultDestination(d.Name)
-								}
-								return dims
+								return layout.UniformInset(chipPad).Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+									dims, clicked := tapButton(th, gtx, &cells.makeDefault, "Make default", T.surface, T.text, sizeSmallSp)
+									if clicked {
+										_ = a.ctrl.SetDefaultDestination(d.Name)
+									}
+									return dims
+								})
 							}))
 						}
 						if d.Testable {
 							btnChildren = append(btnChildren, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-								label := "Test"
 								if sst.isBusy(d.Name) {
-									label = "Testing…"
+									// Disabled means muted AND
+									// drained (design standards).
+									return inert(th, gtx, &cells.test, "Testing…", sizeSmallSp)
 								}
-								dims, clicked := tapButton(th, gtx, &cells.test, label, T.surface, T.text, sizeSmallSp)
-								if clicked && !sst.isBusy(d.Name) {
+								dims, clicked := tapButton(th, gtx, &cells.test, "Test", T.surface, T.text, sizeSmallSp)
+								if clicked {
 									sst.setBusy(d.Name, true)
 									go a.runDestTest(sst, d.Name)
 								}
@@ -275,7 +281,7 @@ func (a *App) settingsProfileEditor(th *material.Theme, st *panelState, gtx layo
 		col := layout.Flex{Axis: layout.Vertical, Spacing: layout.SpaceEvenly}
 		dims := col.Layout(gtx,
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				d, i := pst.chips.layout(th, gtx, names, pst.editing)
+				d, i := chipGrid(th, gtx, pst.nameBars[:], names, pst.editing, sizePerRow, false)
 				if i >= 0 {
 					pst.editing = names[i]
 				}
@@ -325,21 +331,29 @@ func (a *App) profileFields(th *material.Theme, pst *settingsProfileState, gtx l
 	}
 	children = append(children,
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			d, i := pst.size.layout(th, gtx, app.ProfilePageSizes, cur.PageSize)
+			sizeNames := make([]string, len(app.ProfilePageSizes))
+			for k, key := range app.ProfilePageSizes {
+				sizeNames[k] = app.PageSizeLabel(key)
+			}
+			d, i := chipGrid(th, gtx, pst.sizeBars[:], sizeNames, app.PageSizeLabel(cur.PageSize), sizePerRow, false)
 			if i >= 0 {
 				_ = a.ctrl.SetProfileSize(pst.editing, app.ProfilePageSizes[i], cur.Mode, cur.Resolution)
 			}
 			return d
 		}),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			d, i := pst.mode.layout(th, gtx, app.ProfileModes, cur.Mode)
+			modeNames := make([]string, len(app.ProfileModes))
+			for k, key := range app.ProfileModes {
+				modeNames[k] = app.ModeLabel(key)
+			}
+			d, i := chipGrid(th, gtx, pst.modeBars[:], modeNames, app.ModeLabel(cur.Mode), sizePerRow, false)
 			if i >= 0 {
 				_ = a.ctrl.SetProfileSize(pst.editing, cur.PageSize, app.ProfileModes[i], cur.Resolution)
 			}
 			return d
 		}),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			d, i := pst.res.layout(th, gtx, resChoices(), strconv.Itoa(cur.Resolution))
+			d, i := chipGrid(th, gtx, pst.resBars[:], resChoices(), strconv.Itoa(cur.Resolution), sizePerRow, false)
 			if i >= 0 {
 				_ = a.ctrl.SetProfileSize(pst.editing, cur.PageSize, cur.Mode, app.ProfileResolutions[i])
 			}
@@ -361,22 +375,28 @@ func resChoices() []string {
 // stageToggle is one on/off row; the whole row is the touch target.
 func stageToggle(th *material.Theme, b *widget.Clickable, name string, on bool, set func(bool)) layout.FlexChild {
 	return layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-		d, clicked := tapRow(gtx, b, func(gtx layout.Context) layout.Dimensions {
-			row := layout.Flex{Axis: layout.Horizontal, Spacing: layout.SpaceBetween}
-			state, col := "off", T.faint
-			if on {
-				state, col = "on", T.ok
+		// chipPad outside the surface: stacked full-width rows must
+		// read as separate targets, not one connected bar (design
+		// standards). With the 48dp minimum height, the padded cell
+		// still clears the touch floor.
+		return layout.UniformInset(chipPad).Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+			d, clicked := tapRow(gtx, b, func(gtx layout.Context) layout.Dimensions {
+				row := layout.Flex{Axis: layout.Horizontal, Spacing: layout.SpaceBetween}
+				state, col := "off", T.faint
+				if on {
+					state, col = "on", T.ok
+				}
+				d := row.Layout(gtx,
+					layout.Rigid(txt(th, sizeBodySp, T.text, name).Layout),
+					layout.Rigid(txt(th, sizeBodySp, col, state).Layout),
+				)
+				return d
+			})
+			if clicked {
+				set(!on)
 			}
-			d := row.Layout(gtx,
-				layout.Rigid(txt(th, sizeBodySp, T.text, name).Layout),
-				layout.Rigid(txt(th, sizeBodySp, col, state).Layout),
-			)
 			return d
 		})
-		if clicked {
-			set(!on)
-		}
-		return d
 	})
 }
 
@@ -436,20 +456,24 @@ func (a *App) queueList(th *material.Theme, gtx layout.Context, qs *queueListSta
 						inner := layout.Flex{Axis: layout.Horizontal, Spacing: layout.SpaceEvenly}
 						d := inner.Layout(gtx,
 							layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-								d, clicked := tapButton(th, gtx, &qs.cells[i].retry, "Retry", T.surface, T.text, sizeSmallSp)
-								if clicked {
-									_ = a.ctrl.RetryJob(a.runCtx, r.ID)
-									qs.cached = time.Time{}
-								}
-								return d
+								return layout.UniformInset(chipPad).Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+									d, clicked := tapButton(th, gtx, &qs.cells[i].retry, "Retry", T.surface, T.text, sizeSmallSp)
+									if clicked {
+										_ = a.ctrl.RetryJob(a.runCtx, r.ID)
+										qs.cached = time.Time{}
+									}
+									return d
+								})
 							}),
 							layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-								d, clicked := tapButton(th, gtx, &qs.cells[i].discard, "Discard", T.surface, T.danger, sizeSmallSp)
-								if clicked {
-									_ = a.ctrl.DiscardQueueJob(a.runCtx, r.ID)
-									qs.cached = time.Time{}
-								}
-								return d
+								return layout.UniformInset(chipPad).Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+									d, clicked := tapButton(th, gtx, &qs.cells[i].discard, "Discard", T.surface, T.danger, sizeSmallSp)
+									if clicked {
+										_ = a.ctrl.DiscardQueueJob(a.runCtx, r.ID)
+										qs.cached = time.Time{}
+									}
+									return d
+								})
 							}),
 						)
 						return d

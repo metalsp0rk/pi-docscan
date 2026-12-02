@@ -149,7 +149,7 @@ Settings can:
 
 - Choose the default destination and profile.
 - Test a destination ("send a one-page sample" is optional; "check that the host answers" is required for paperless and SFTP).
-- Toggle deskew, sharpen, and text recognition on a profile, and pick its named page size, mode, and resolution from short lists (200, 300, 600). Not a free numeric field.
+- Toggle deskew, sharpen, and text recognition on a profile (each a separate padded row), and pick its named page size, mode, and resolution from short lists (200, 300, 600), rendered as the same fixed-width 3-wide chip grid the Ready screen uses. Not a free numeric field.
 - Show the discovered scanner, and rescan for devices.
 - Show the queue and retry or discard a job.
 
