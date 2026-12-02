@@ -78,7 +78,11 @@ func TestSourceFor(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := sourceFor(tc.req, tc.caps); got != tc.want {
+			got, err := sourceFor(tc.req, tc.caps)
+			if err != nil {
+				t.Fatalf("sourceFor(%+v) error: %v", tc.req, err)
+			}
+			if got != tc.want {
 				t.Errorf("sourceFor(%+v) = %q, want %q", tc.req, got, tc.want)
 			}
 		})

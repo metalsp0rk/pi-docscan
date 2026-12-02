@@ -556,3 +556,60 @@ func TestCaptureTabFallbackNote(t *testing.T) {
 		t.Fatalf("fallback resolutions = %v", ch.Resolutions)
 	}
 }
+
+// The Source dropdown appears only once the device reports sources;
+// pinning rides the full loop, and "Auto" clears it (issue #75).
+func TestCaptureTabSourcePin(t *testing.T) {
+	h := newHarness(t)
+	seedConnectedDevice(t, h)
+	openSettings(t, h)
+	h.st.settings.tab = tabCapture
+	h.render()
+	h.render()
+
+	c := &h.st.settings.capture
+	c.sourceBtn.Click()
+	h.render()
+	h.render()
+	if !c.dd.open || c.kind != ddSource {
+		t.Fatal("the Source row must open the source dropdown")
+	}
+	ids := []string{}
+	idx := -1
+	for i, o := range c.dd.list {
+		ids = append(ids, o.ID)
+		if o.ID == "ADF" {
+			idx = i
+		}
+	}
+	if idx < 0 || ids[0] != "auto" {
+		t.Fatalf("choices must be Auto + device sources verbatim: %v", ids)
+	}
+	c.dd.rows[idx].Click()
+	h.render()
+	c.dd.confirm.Click()
+	h.render()
+	for _, d := range h.ctrl.ProfileDetails() {
+		if d.Name == "Letter" && d.Source != "ADF" {
+			t.Fatalf("source after ✓ = %q, want ADF", d.Source)
+		}
+	}
+
+	// Auto clears it.
+	c.sourceBtn.Click()
+	h.render()
+	h.render()
+	for i, o := range c.dd.list {
+		if o.ID == "auto" {
+			c.dd.rows[i].Click()
+		}
+	}
+	h.render()
+	c.dd.confirm.Click()
+	h.render()
+	for _, d := range h.ctrl.ProfileDetails() {
+		if d.Name == "Letter" && d.Source != "" {
+			t.Fatalf("Auto must clear the pin, got %q", d.Source)
+		}
+	}
+}

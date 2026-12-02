@@ -961,3 +961,32 @@ func TestDestinationTestWiring(t *testing.T) {
 		t.Fatal("unknown destination must error")
 	}
 }
+
+// Issue #75: the pinned profile source rides the request end to end —
+// YAML/panel pin → controller → scan.ScanRequest (the scan layer then
+// refuses devices that lack it; see source_pin_test.go).
+func TestScanRequestCarriesPinnedSource(t *testing.T) {
+	h := newHarness(t, script{pages: 1})
+	name := h.c.Snapshot().Scanner.Name
+	if name == "" {
+		name = "dev-src"
+		h.c.SetScanner(ScannerInfo{Available: true, Name: name})
+	}
+	h.c.deps.DiscoverDevices = func(context.Context) []DeviceInfo {
+		return []DeviceInfo{{Name: name, Caps: &DeviceCaps{Sources: []string{"Flatbed", "ADF"}}}}
+	}
+	h.c.RequestDeviceRefresh(context.Background())
+	waitDevicesIdle(t, h.c)
+	if err := h.c.SetProfileSource("Receipt", "adf"); err != nil {
+		t.Fatalf("device-offered source must be accepted: %v", err)
+	}
+	h.toCheck()
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if len(h.captured) != 1 {
+		t.Fatalf("captured %d requests", len(h.captured))
+	}
+	if got := h.captured[0].Source; got != "ADF" {
+		t.Fatalf("req.Source = %q, want the device spelling %q", got, "ADF")
+	}
+}

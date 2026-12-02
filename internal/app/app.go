@@ -495,6 +495,11 @@ func (c *Controller) PressScan(ctx context.Context) error {
 		SkipBlankPages:   c.skipBlank(profile),
 		Timeout:          c.cfg.Scanner.Timeout,
 	}
+	if profile.Source != nil {
+		// The pinned source (issue #75); the scan layer checks it
+		// against the live device — never silently falls back.
+		req.Source = *profile.Source
+	}
 	if profile.PageSize == "photo" && profile.WidthMm != nil && profile.HeightMm != nil {
 		req.WidthMm, req.HeightMm = *profile.WidthMm, *profile.HeightMm
 	}
@@ -729,6 +734,11 @@ func (c *Controller) AddSheet(ctx context.Context) error {
 		ADFReversesStack: c.cfg.Scanner.ADFReversesStack,
 		SkipBlankPages:   c.skipBlank(profile),
 		Timeout:          c.cfg.Scanner.Timeout,
+	}
+	if profile.Source != nil {
+		// The pinned source (issue #75); the scan layer checks it
+		// against the live device — never silently falls back.
+		req.Source = *profile.Source
 	}
 	if profile.PageSize == "photo" && profile.WidthMm != nil && profile.HeightMm != nil {
 		req.WidthMm, req.HeightMm = *profile.WidthMm, *profile.HeightMm

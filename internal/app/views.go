@@ -22,6 +22,7 @@ type ProfileDetail struct {
 	PageSize   string
 	Mode       string
 	Resolution int
+	Source     string // pinned scan source ("" = auto), issue #75
 	Deskew     bool
 	Sharpen    bool
 	Text       TriState // text recognition: on/off/unavailable
@@ -109,6 +110,9 @@ func (c *Controller) ProfileDetails() []ProfileDetail {
 			Resolution: p.Resolution,
 			Deskew:     c.flagOr(p.Deskew, c.cfg.Pipeline.Deskew),
 			Sharpen:    c.flagOr(p.Sharpen, c.cfg.Pipeline.Sharpen),
+		}
+		if p.Source != nil {
+			d.Source = *p.Source
 		}
 		mode := c.modeOr(p.OCR, c.cfg.Pipeline.OCR)
 		d.OCRMode = string(mode)

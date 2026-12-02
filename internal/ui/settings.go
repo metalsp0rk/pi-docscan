@@ -43,6 +43,7 @@ const (
 	ddSize
 	ddMode
 	ddRes
+	ddSource
 )
 
 type settingsState struct {
@@ -82,6 +83,7 @@ type settingsCaptureState struct {
 	kind                int
 	profileBtn, sizeBtn widget.Clickable
 	modeBtn, resBtn     widget.Clickable
+	sourceBtn           widget.Clickable
 }
 
 // scrollArea is the Settings viewport's wheel-scroll event tag. It
@@ -1216,6 +1218,17 @@ func (a *App) captureFieldsCard(th *material.Theme, st *panelState, gtx layout.C
 			pst.note, pst.noteBad = "", false
 		}
 	}
+	applySource := func(id string) {
+		fresh, _ := a.captureDetail(st)
+		if fresh.ID == "" {
+			return
+		}
+		if err := a.ctrl.SetProfileSource(fresh.ID, id); err != nil {
+			pst.note, pst.noteBad = "The scanner can't feed from that.", true
+		} else {
+			pst.note, pst.noteBad = "", false
+		}
+	}
 
 	return settingsCard(th, gtx, "Capture settings for “"+cur.Name+"”", func(gtx layout.Context) layout.Dimensions {
 		col := layout.Flex{Axis: layout.Vertical, Spacing: layout.SpaceEvenly}
@@ -1226,9 +1239,26 @@ func (a *App) captureFieldsCard(th *material.Theme, st *panelState, gtx layout.C
 				func(id string) { apply("", id, "") }),
 			field("Resolution", ddRes, strconv.Itoa(cur.Resolution)+" dpi", &c.resBtn, "Resolution", resOpts, strconv.Itoa(cur.Resolution),
 				func(id string) { apply("", "", id) }),
+		}
+		// Source only appears when the device REPORTS sources (issue
+		// #75): unknown vocabulary means Auto-only, and Auto-only needs
+		// no control. "Auto" re-enables the intent matrix.
+		if ch.SourcesFromDevice {
+			srcOpts := []dropdownOption{{ID: "auto", Label: "Auto", Current: cur.Source == ""}}
+			for _, src := range ch.Sources {
+				srcOpts = append(srcOpts, dropdownOption{ID: src, Label: src, Current: strings.EqualFold(src, cur.Source)})
+			}
+			srcVal := "Auto"
+			if cur.Source != "" {
+				srcVal = cur.Source
+			}
+			children = append(children,
+				field("Source", ddSource, srcVal, &c.sourceBtn, "Source", srcOpts, srcVal, applySource))
+		}
+		children = append(children,
 			layout.Rigid(txt(th, sizeSmallSp, T.faint, capabilityNote(ch)).Layout),
 			layout.Rigid(txt(th, sizeSmallSp, T.faint, captureHint(fromYAML)).Layout),
-		}
+		)
 		if pst.note != "" {
 			col := T.faint
 			if pst.noteBad {

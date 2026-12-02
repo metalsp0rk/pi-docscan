@@ -225,6 +225,16 @@ func buildProfileOverrides(raw rawProfile, field, pageSize string, errs []FieldE
 	if raw.SkipBlankPages != nil {
 		p.SkipBlankPages = raw.SkipBlankPages
 	}
+	if raw.Source != nil {
+		// The pinned source (issue #75) is device vocabulary, so config
+		// cannot enumerate it; "auto"/empty means the intent matrix
+		// decides, and capture checks a real pin against the live
+		// device (an honest error beats scanning the wrong glass).
+		src := strings.TrimSpace(*raw.Source)
+		if src != "" && !strings.EqualFold(src, "auto") {
+			p.Source = &src
+		}
+	}
 	if raw.OCR != nil {
 		mode, ok := ocrModeValue(*raw.OCR)
 		if !ok {

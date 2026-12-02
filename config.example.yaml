@@ -23,6 +23,7 @@ profiles:                 # profiles are keyed by UUID; names are display-only
     page_size: letter     # letter|legal|a4|a5|receipt|auto|photo|card
     mode: gray            # color|gray|lineart
     resolution: 300       # 200|300|600
+    # source: Flatbed     # optional pin; a device-reported name (Capture tab). auto/absent = auto-select
   - name: Receipt
     page_size: receipt
     mode: gray
