@@ -70,6 +70,11 @@ this file changed in the same PR first.
   otherwise a chip row computes a 333k-pixel cell and paints one
   page-wide strip. The Settings geometry test fails on any primary
   run wider than a generous cell.
+- **Chrome takes a rail, never an overlay.** Page arrows, spinners,
+  and any always-visible control live in a pinned sibling column that
+  claims its own width; content lays out beside it. Overlay chrome
+  painted over a scrolling column hides the first and last rows (the
+  first Settings rail covered the scanner status line — owner report).
 - **Fixed cell width beats per-row stretching.** The page-size block
   lays chips on cells of row-width ÷ `sizePerRow` (3), remainder padded
   empty: short rows keep chips at grid width. A lone stretched chip

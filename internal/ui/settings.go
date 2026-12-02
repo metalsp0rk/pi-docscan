@@ -47,6 +47,8 @@ type settingsState struct {
 	lastOptsFor      string
 	scrollTag        *scrollArea
 	pageUp, pageDown widget.Clickable
+	railActive       bool // arrows laid out this frame (test seam)
+	vpH              int  // viewport height, for the rail's page step
 
 	// Tab bar: one row of four fixed-width cells (design standards:
 	// chipGrid, the same control everywhere).
@@ -328,6 +330,7 @@ func (a *App) settingsScroll(th *material.Theme, st *panelState, gtx layout.Cont
 	if vpW <= 0 || vpH <= 0 {
 		return layout.Dimensions{}
 	}
+	sst.vpH = vpH
 	// A new tab or sub-menu starts at the top of its own content.
 	if sst.tab != sst.lastTab || sst.pipeline.optsFor != sst.lastOptsFor {
 		sst.lastTab, sst.lastOptsFor = sst.tab, sst.pipeline.optsFor
@@ -355,6 +358,7 @@ func (a *App) settingsScroll(th *material.Theme, st *panelState, gtx layout.Cont
 	// card's layout work).
 	sst.scrollY = clampScroll(sst.scrollY, sst.contentH, vpH)
 	overflows := sst.contentH-vpH > 0
+	sst.railActive = overflows
 	cards := a.tabCards(th, st)
 
 	contentH := 0
@@ -367,51 +371,37 @@ func (a *App) settingsScroll(th *material.Theme, st *panelState, gtx layout.Cont
 			return layout.Dimensions{Size: gtx.Constraints.Min}
 		}),
 		layout.Stacked(func(gtx layout.Context) layout.Dimensions {
-			gtx.Constraints.Min.X = vpW
-			gtx.Constraints.Max.X = vpW
-			gtx.Constraints.Max.Y = 1 << 20
-			trans := op.Offset(image.Pt(0, -sst.scrollY)).Push(gtx.Ops)
-			col := layout.Flex{Axis: layout.Vertical}
-			kids := make([]layout.FlexChild, 0, len(cards))
-			for _, c := range cards {
-				c := c
+			// Content and rail are SIBLING COLUMNS: when the arrows
+			// appear they take their own width, and nothing ever
+			// paints under them (owner: the overlay arrows covered
+			// the scanner status row; edge rows were unreadable).
+			row := layout.Flex{Axis: layout.Horizontal}
+			kids := []layout.FlexChild{
+				layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+					col := layout.Flex{Axis: layout.Vertical}
+					rows := make([]layout.FlexChild, 0, len(cards))
+					for _, c := range cards {
+						c := c
+						rows = append(rows, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+							return layout.Inset{Top: unit.Dp(6)}.Layout(gtx, c)
+						}))
+					}
+					gtx.Constraints.Min.X = gtx.Constraints.Max.X
+					gtx.Constraints.Max.Y = 1 << 20
+					trans := op.Offset(image.Pt(0, -sst.scrollY)).Push(gtx.Ops)
+					d := col.Layout(gtx, rows...)
+					trans.Pop()
+					contentH = d.Size.Y
+					return d
+				}),
+			}
+			if overflows {
 				kids = append(kids, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					return layout.Inset{Top: unit.Dp(6)}.Layout(gtx, c)
+					return a.scrollRail(th, gtx, st)
 				}))
 			}
-			d := col.Layout(gtx, kids...)
-			trans.Pop()
-			contentH = d.Size.Y
-			return d
+			return row.Layout(gtx, kids...)
 		}),
-	}
-	if overflows {
-		children = append(children,
-			layout.Expanded(func(gtx layout.Context) layout.Dimensions {
-				return layout.NE.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-					return layout.UniformInset(unit.Dp(8)).Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-						d, clicked := tapButtonH(th, gtx, &sst.pageUp, "\u25b2", T.surface, T.text, sizeBodySp, 44)
-						if clicked {
-							sst.scrollY = clampScroll(sst.scrollY-(vpH*4)/5, sst.contentH, vpH)
-							a.invalidate()
-						}
-						return d
-					})
-				})
-			}),
-			layout.Expanded(func(gtx layout.Context) layout.Dimensions {
-				return layout.SE.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-					return layout.UniformInset(unit.Dp(8)).Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-						d, clicked := tapButtonH(th, gtx, &sst.pageDown, "\u25bc", T.surface, T.text, sizeBodySp, 44)
-						if clicked {
-							sst.scrollY = clampScroll(sst.scrollY+(vpH*4)/5, sst.contentH, vpH)
-							a.invalidate()
-						}
-						return d
-					})
-				})
-			}),
-		)
 	}
 	// clip the stack to the viewport: tall content must not paint over
 	// the tab bar, and hit areas outside the viewport must not exist.
@@ -442,6 +432,40 @@ func clampScroll(off, contentH, vpH int) int {
 }
 
 // --- device tab ----------------------------------------------------------------
+
+// scrollRail is the fixed-width page-button column: ▲ pins the top,
+// ▼ pins the bottom, content lives in its own column beside it
+// (design standards: pin columns that hold Flexed children; nothing
+// draws over the page).
+func (a *App) scrollRail(th *material.Theme, gtx layout.Context, st *panelState) layout.Dimensions {
+	sst := &st.settings
+	rw := gtx.Dp(unit.Dp(64))
+	gtx.Constraints.Min.X = rw
+	gtx.Constraints.Max.X = rw
+	col := layout.Flex{Axis: layout.Vertical, Spacing: layout.SpaceBetween}
+	return col.Layout(gtx,
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return layout.UniformInset(unit.Dp(8)).Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				d, clicked := tapButtonH(th, gtx, &sst.pageUp, "\u25b2", T.surface, T.text, sizeBodySp, 44)
+				if clicked {
+					sst.scrollY = clampScroll(sst.scrollY-(sst.vpH*4)/5, sst.contentH, sst.vpH)
+					a.invalidate()
+				}
+				return d
+			})
+		}),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return layout.UniformInset(unit.Dp(8)).Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				d, clicked := tapButtonH(th, gtx, &sst.pageDown, "\u25bc", T.surface, T.text, sizeBodySp, 44)
+				if clicked {
+					sst.scrollY = clampScroll(sst.scrollY+(sst.vpH*4)/5, sst.contentH, sst.vpH)
+					a.invalidate()
+				}
+				return d
+			})
+		}),
+	)
+}
 
 func (a *App) deviceStatusCard(th *material.Theme, gtx layout.Context) layout.Dimensions {
 	det := a.ctrl.Scanner()

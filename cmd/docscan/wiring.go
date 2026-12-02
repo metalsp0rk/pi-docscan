@@ -43,8 +43,14 @@ func captureFactory(cfg *config.Config, logf func(level, msg string)) func(spool
 
 func discover(cfg *config.Config, ctx context.Context) app.ScannerInfo {
 	caps, err := scan.Discover(scan.ExecRunner{}, cfg.Scanner.Device, nil)
-	if err == nil {
+	if err == nil && caps.Device != "" {
 		return app.ScannerInfo{Available: true, Name: caps.Device, State: app.ScannerReady}
+	}
+	if err == nil && caps.Device == "" {
+		// The probe answered with NOTHING: there is no scanner to be
+		// ready. "None" and "Ready" together is a lie the panel must
+		// never tell (owner report; the lie also unlatched Scan).
+		return app.ScannerInfo{Reason: app.SentenceScannerConfigure, State: app.ScannerNotReady}
 	}
 	if strings.Contains(err.Error(), "scanimage not found") {
 		// The tool itself is missing: nothing to answer, not a failure
