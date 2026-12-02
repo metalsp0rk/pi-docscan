@@ -33,6 +33,7 @@ type harness struct {
 	store    *jobs.Store
 	spoolDir string
 	logs     *[]string
+	logBuf   *LogBuf
 
 	mu           sync.Mutex
 	scripts      []script
@@ -99,7 +100,7 @@ state:
 		t.Fatalf("config.Load: %v", err)
 	}
 
-	h := &harness{t: t, store: store, spoolDir: spoolDir, scripts: scripts, logs: &[]string{}}
+	h := &harness{t: t, store: store, spoolDir: spoolDir, scripts: scripts, logs: &[]string{}, logBuf: NewLogBuf()}
 	notify := make(chan struct{}, 16)
 	deps := Deps{
 		Store:      store,
@@ -107,7 +108,13 @@ state:
 		Processor:  &fakeProcessor{h: h},
 		Deliverer:  &fakeDeliverer{h: h},
 		Now:        func() time.Time { return time.Now() },
-		Log:        func(level, msg string) { h.mu.Lock(); *h.logs = append(*h.logs, level+" "+msg); h.mu.Unlock() },
+		LogBuf:     h.logBuf,
+		Log: func(level, msg string) {
+			h.logBuf.Add(level, msg)
+			h.mu.Lock()
+			*h.logs = append(*h.logs, level+" "+msg)
+			h.mu.Unlock()
+		},
 		Notify: func() {
 			select {
 			case notify <- struct{}{}:

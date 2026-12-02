@@ -53,7 +53,15 @@ func run() int {
 		return 0
 	}
 
-	logf := logger()
+	fileLog := logger()
+	// The Log tab's ring (issue #66) rides the SAME sink every
+	// subsystem already uses — one feed point, and the view never
+	// writes (its renders cannot loop the log back into itself).
+	logbuf := app.NewLogBuf()
+	logf := func(level, msg string) {
+		fileLog(level, msg)
+		logbuf.Add(level, msg)
+	}
 	path := *cfgPath
 	if path == "" {
 		path = os.Getenv("DOCSCAN_CONFIG") // spec § Configuration: --config or DOCSCAN_CONFIG
@@ -119,6 +127,7 @@ func run() int {
 
 	deps := app.Deps{
 		Store:           store,
+		LogBuf:          logbuf,
 		CaptureFor:      captureFor,
 		Processor:       &pipelineProcessor{cfg: cfg, logf: logf},
 		Deliverer:       &deliverer{logf: logf},

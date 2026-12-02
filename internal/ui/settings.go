@@ -23,8 +23,8 @@ import (
 )
 
 // Settings: the gear, not a fifth scan-path mode (spec § The panel →
-// Settings). Tabs (issues #58, #68): Device, Capture, Pipeline,
-// Destinations, Profiles. Back in the header always leaves Settings; a sub-menu's Back
+// Settings). Tabs (issues #58, #68, #66): Device, Capture, Pipeline,
+// Destinations, Profiles, Log. Back in the header always leaves Settings; a sub-menu's Back
 // returns to its tab.
 
 const (
@@ -33,9 +33,10 @@ const (
 	tabPipeline
 	tabDestinations
 	tabProfiles
+	tabLog
 )
 
-var tabNames = []string{"Device", "Capture", "Pipeline", "Destinations", "Profiles"}
+var tabNames = []string{"Device", "Capture", "Pipeline", "Destinations", "Profiles", "Log"}
 
 // Capture dropdown kinds (which field the open popup is editing).
 const (
@@ -73,6 +74,22 @@ type settingsState struct {
 	pipeline pipelineTabState
 	dests    settingsDestState
 	profiles settingsProfileState
+	log      settingsLogState
+}
+
+// settingsLogState: the Log tab (issue #66). The verbosity floor is
+// local (Normal hides debug lines; Debug shows every ring line); the
+// ring itself lives in the controller, fed only at the sink. The view
+// ONLY reads — a rendered line is not an event, so the tab cannot feed
+// its own ring (the amplification loop the owner called out).
+type settingsLogState struct {
+	dd     dropdownState
+	floor  string // "info" (Normal, default) | "debug"
+	page   int    // touch-safe paging (no drag claim, #66)
+	clear  widget.Clickable
+	verbos widget.Clickable
+	newer  widget.Clickable
+	older  widget.Clickable
 }
 
 // settingsCaptureState drives the Capture tab (issue #68): the profile
@@ -285,6 +302,9 @@ func (a *App) layoutSettings(th *material.Theme, st *panelState, gtx layout.Cont
 	if sst.pipeline.dd.open {
 		a.layoutDropdown(th, gtx, &sst.pipeline.dd) // pipeline knobs (#60)
 	}
+	if sst.log.dd.open {
+		a.layoutDropdown(th, gtx, &sst.log.dd) // verbosity picker (#66)
+	}
 	// Local state is not controller state: switching tabs, selecting a
 	// row, or opening a confirmation changes nothing the controller knows
 	// about, so notify() never fires and the frame that CONSUMED the tap
@@ -322,7 +342,7 @@ func (a *App) settingsSig(st *panelState) string {
 	s.device.mu.Unlock()
 	p := &s.profiles
 	c := &s.capture
-	return fmt.Sprintf("%d|%s|%s|%s|%v|%v|%v|%v|%v|%s|%s|%s|%d|%d|%d|%d|%s|%v|%s|%v",
+	return fmt.Sprintf("%d|%s|%s|%s|%v|%v|%v|%v|%v|%s|%s|%s|%d|%d|%d|%d|%s|%v|%s|%v|%s|%v|%d",
 		s.tab,
 		s.pipeline.optsFor,
 		p.selected, p.note, p.confirming, p.noteBad,
@@ -331,7 +351,8 @@ func (a *App) settingsSig(st *panelState) string {
 		strings.Join(lines, "\x01"), strings.Join(busy, "\x01"),
 		len(p.rows), len(s.tabs.clicks),
 		c.kind, b2i(c.dd.open), strings.Join(c.dd.pending, "\x02"),
-		s.kbd.open, s.kbd.value, s.kbd.shift)
+		s.kbd.open, s.kbd.value, s.kbd.shift,
+		s.log.floor, b2i(s.log.dd.open), s.log.page)
 }
 
 // tabCards builds the active tab's cards as closures over this frame.
@@ -360,6 +381,10 @@ func (a *App) tabCards(th *material.Theme, st *panelState) []layout.Widget {
 	case tabDestinations:
 		return []layout.Widget{func(gtx layout.Context) layout.Dimensions {
 			return a.destinationsCard(th, st, gtx)
+		}}
+	case tabLog:
+		return []layout.Widget{func(gtx layout.Context) layout.Dimensions {
+			return a.logCard(th, st, gtx)
 		}}
 	default:
 		return []layout.Widget{

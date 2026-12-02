@@ -133,17 +133,24 @@ func (a *App) invalidate() {
 	}
 }
 
-// spin keeps the device-probe spinner turning: a faster wake loop that
-// fires ONLY while enumeration is in flight, so an idle panel stays
-// fully quiet and a probing panel repaints at ~16 fps.
+// spin keeps the device-probe spinner turning and the Log tab fresh:
+// a faster wake loop that fires ONLY while enumeration is in flight or
+// the log ring changed since the last frame, so an idle panel stays
+// fully quiet and a busy one repaints at ~16 fps (issue #66).
 func (a *App) spin(done <-chan struct{}) {
 	t := time.NewTicker(60 * time.Millisecond)
 	defer t.Stop()
+	logSeen := a.ctrl.LogSeq()
 	for {
 		select {
 		case <-done:
 			return
 		case <-t.C:
+			if seq := a.ctrl.LogSeq(); seq != logSeen {
+				logSeen = seq
+				a.invalidate()
+				continue
+			}
 			if a.ctrl.DevicesBusy() {
 				a.invalidate()
 			}
