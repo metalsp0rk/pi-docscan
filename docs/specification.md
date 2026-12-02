@@ -101,6 +101,8 @@ Every successful job produces one PDF, one output page per scanned side, in read
 Designed for 800×480, touched with a finger. Every tappable control is at least 64×64 pixels. The Scan and Send controls are larger than that. There is no hover, no right-click, and no gesture the person has to know. The primary text is short enough to read at arm's length.
 
 Four screens. Settings is not a fifth mode in the scan path. It is a gear.
+Panel visual patterns — spacing, tap surfaces, layout rules, pixel proof —
+are recorded in `docs/design-standards.md`.
 
 ### Ready
 
