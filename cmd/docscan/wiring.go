@@ -71,9 +71,62 @@ func discoverDevices(cfg *config.Config) func(context.Context) []app.DeviceInfo 
 		}
 		out := make([]app.DeviceInfo, 0, len(devs))
 		for _, d := range devs {
-			out = append(out, app.DeviceInfo{Name: d.Name, Label: d.Name})
+			di := app.DeviceInfo{Name: d.Name, Label: d.Name}
+			// Capabilities ride along with the name (issue #68): the
+			// device object in the app cache is the UI's ONLY window
+			// onto the hardware. -A can be slow or fail on a sick
+			// device; nil caps mean "unknown", never "nothing".
+			runner := scan.ExecRunner{}
+			if caps, cErr := runner.Capabilities(d.Name); cErr == nil {
+				di.Caps = deviceCaps(caps)
+			}
+			out = append(out, di)
 		}
 		return out
+	}
+}
+
+// deviceCaps mirrors the driver's capability set into the panel's own
+// vocabulary: lowercase keys, deduped ascending resolutions. Anything
+// the panel has no word or geometry for is dropped here, honestly —
+// the Capture dropdowns only ever offer what a scan can actually apply.
+func deviceCaps(c *scan.Capabilities) *app.DeviceCaps {
+	if c == nil {
+		return nil
+	}
+	dc := &app.DeviceCaps{Feeder: c.Feeder, Duplex: c.Duplex}
+	dc.Sources = append(dc.Sources, c.Sources...)
+	seen := map[string]bool{}
+	for _, m := range c.Modes {
+		k := strings.ToLower(strings.TrimSpace(m))
+		if k != "" && !seen[k] {
+			seen[k] = true
+			dc.Modes = append(dc.Modes, k)
+		}
+	}
+	for _, v := range c.PageSizeValues {
+		k := strings.ToLower(strings.TrimSpace(v))
+		if k != "" && !seen[k] {
+			seen[k] = true
+			dc.PageSizes = append(dc.PageSizes, k)
+		}
+	}
+	seenR := map[int]bool{}
+	for _, r := range c.Resolutions {
+		if r > 0 && !seenR[r] {
+			seenR[r] = true
+			dc.Resolutions = append(dc.Resolutions, r)
+		}
+	}
+	sortInts(dc.Resolutions)
+	return dc
+}
+
+func sortInts(xs []int) {
+	for i := 1; i < len(xs); i++ {
+		for j := i; j > 0 && xs[j] < xs[j-1]; j-- {
+			xs[j], xs[j-1] = xs[j-1], xs[j]
+		}
 	}
 }
 

@@ -28,12 +28,22 @@ import (
 
 const (
 	tabDevice = iota
+	tabCapture
 	tabPipeline
 	tabDestinations
 	tabProfiles
 )
 
-var tabNames = []string{"Device", "Pipeline", "Destinations", "Profiles"}
+var tabNames = []string{"Device", "Capture", "Pipeline", "Destinations", "Profiles"}
+
+// Capture dropdown kinds (which field the open popup is editing).
+const (
+	ddNone = iota
+	ddProfile
+	ddSize
+	ddMode
+	ddRes
+)
 
 type settingsState struct {
 	back widget.Clickable
@@ -56,9 +66,22 @@ type settingsState struct {
 	tabs chipBar
 
 	device   deviceTabState
+	capture  settingsCaptureState
 	pipeline pipelineTabState
 	dests    settingsDestState
 	profiles settingsProfileState
+}
+
+// settingsCaptureState drives the Capture tab (issue #68): the profile
+// being configured and ONE popup dropdown at a time (owner layout:
+// scrolling list, rail arrows, ✕ above ✓). Options come from the
+// controller's device-capability cache — the UI never touches the
+// driver; a device that cannot do a thing does not offer that thing.
+type settingsCaptureState struct {
+	dd                  dropdownState
+	kind                int
+	profileBtn, sizeBtn widget.Clickable
+	modeBtn, resBtn     widget.Clickable
 }
 
 // scrollArea is the Settings viewport's wheel-scroll event tag. It
@@ -152,11 +175,6 @@ type settingsProfileState struct {
 	confirming bool
 	note       string
 	noteBad    bool
-
-	// Editor grids (design standards: fixed 3-wide cells via chipGrid).
-	sizeBars [3]chipBar // up to 9 short-list sizes
-	modeBars [1]chipBar
-	resBars  [1]chipBar
 }
 
 // settingsDestState lists destinations with async test state. Tests answer
@@ -245,6 +263,12 @@ func (a *App) layoutSettings(th *material.Theme, st *panelState, gtx layout.Cont
 		)
 		return layout.Dimensions{Size: gtx.Constraints.Min}
 	})
+	// Capture popups draw OVER the tab content (owner: the dropdown is a
+	// popup on the main display). Painted BEFORE the signature diff so a
+	// tap inside the popup — toggle, ✕, ✓ — wakes the next frame too.
+	if sst.capture.dd.open {
+		a.layoutDropdown(th, gtx, &sst.capture.dd)
+	}
 	// Local state is not controller state: switching tabs, selecting a
 	// row, or opening a confirmation changes nothing the controller knows
 	// about, so notify() never fires and the frame that CONSUMED the tap
@@ -281,14 +305,16 @@ func (a *App) settingsSig(st *panelState) string {
 	devLine := s.device.line
 	s.device.mu.Unlock()
 	p := &s.profiles
-	return fmt.Sprintf("%d|%s|%s|%s|%v|%v|%v|%v|%v|%s|%s|%s|%d|%d",
+	c := &s.capture
+	return fmt.Sprintf("%d|%s|%s|%s|%v|%v|%v|%v|%v|%s|%s|%s|%d|%d|%d|%d|%s",
 		s.tab,
 		s.pipeline.optsFor,
 		p.selected, p.note, p.confirming, p.noteBad,
 		s.device.isBusy("retry"), s.device.isBusy("rescan"), s.device.isBusy("restart"),
 		devLine,
 		strings.Join(lines, "\x01"), strings.Join(busy, "\x01"),
-		len(p.rows), len(s.tabs.clicks))
+		len(p.rows), len(s.tabs.clicks),
+		c.kind, b2i(c.dd.open), strings.Join(c.dd.pending, "\x02"))
 }
 
 // tabCards builds the active tab's cards as closures over this frame.
@@ -299,6 +325,11 @@ func (a *App) tabCards(th *material.Theme, st *panelState) []layout.Widget {
 			func(gtx layout.Context) layout.Dimensions { return a.deviceStatusCard(th, gtx) },
 			func(gtx layout.Context) layout.Dimensions { return a.deviceListCard(th, st, gtx) },
 			func(gtx layout.Context) layout.Dimensions { return a.deviceMaintenanceCard(th, st, gtx) },
+		}
+	case tabCapture:
+		return []layout.Widget{
+			func(gtx layout.Context) layout.Dimensions { return a.captureProfileCard(th, st, gtx) },
+			func(gtx layout.Context) layout.Dimensions { return a.captureFieldsCard(th, st, gtx) },
 		}
 	case tabPipeline:
 		if st.settings.pipeline.optsFor != "" {
@@ -316,7 +347,6 @@ func (a *App) tabCards(th *material.Theme, st *panelState) []layout.Widget {
 	default:
 		return []layout.Widget{
 			func(gtx layout.Context) layout.Dimensions { return a.profilesListCard(th, st, gtx) },
-			func(gtx layout.Context) layout.Dimensions { return a.profilesEditorCard(th, st, gtx) },
 		}
 	}
 }
@@ -1031,10 +1061,25 @@ func (a *App) profilesListCard(th *material.Theme, st *panelState, gtx layout.Co
 	})
 }
 
-// profilesEditorCard edits the SELECTED profile's page identity (size,
-// mode, dots). Panel profiles persist every edit; YAML profiles need
-// Update — the card says which, in one line.
-func (a *App) profilesEditorCard(th *material.Theme, st *panelState, gtx layout.Context) layout.Dimensions {
+// b2i folds a bool into the settings signature string (false wake noise).
+func b2i(b bool) int {
+	if b {
+		return 1
+	}
+	return 0
+}
+
+// --- Capture tab (issue #68) -------------------------------------------
+//
+// The old "Settings of PROFILE_NAME" chip grid moved here and became
+// dropdowns. The owner framing: this is the device-configuration pane.
+// Its options come from the device's stored capabilities — the same
+// object the Device tab reads — so a device that cannot feed A4 does
+// not offer A4. Where capabilities are unknown the config short lists
+// stand, and the card says so. Selection semantics belong to the
+// dropdown component (pending until ✓; ✕ keeps the previous choice).
+
+func (a *App) captureDetail(st *panelState) (app.ProfileDetail, bool) {
 	pst := &st.settings.profiles
 	var cur app.ProfileDetail
 	fromYAML := true
@@ -1048,50 +1093,179 @@ func (a *App) profilesEditorCard(th *material.Theme, st *panelState, gtx layout.
 			fromYAML = o.FromYAML
 		}
 	}
+	return cur, fromYAML
+}
+
+// captureProfileCard picks WHICH profile the Capture tab configures —
+// the same selection the Profiles list uses (one source of truth).
+func (a *App) captureProfileCard(th *material.Theme, st *panelState, gtx layout.Context) layout.Dimensions {
+	pst := &st.settings.profiles
+	if pst.selected == "" {
+		// The Profiles list normally defaults the selection; landing
+		// on Capture first must do the same (one source of truth).
+		pst.selected = a.ctrl.ActiveProfileID()
+	}
+	cur, _ := a.captureDetail(st)
+	if len(a.ctrl.ProfileOptions()) == 0 {
+		return settingsCard(th, gtx, "Capture", func(gtx layout.Context) layout.Dimensions {
+			return txt(th, sizeBodySp, T.faint, "No profiles configured.").Layout(gtx)
+		})
+	}
+	name := cur.Name
+	if name == "" {
+		name = "Choose a profile"
+	}
+	return settingsCard(th, gtx, "Configuring profile", func(gtx layout.Context) layout.Dimensions {
+		return layout.UniformInset(chipPad).Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+			d, clicked := tapButtonH(th, gtx, &st.settings.capture.profileBtn, name+"  ›", T.surface, T.text, sizeBodySp, unit.Dp(52))
+			if clicked {
+				c := &st.settings.capture
+				c.kind = ddProfile
+				c.dd.openWith("Profile", false,
+					profileDropdownOptions(a.ctrl.ProfileOptions()),
+					[]string{pst.selected},
+					func(ids []string) {
+						if len(ids) == 1 && ids[0] != "" {
+							pst.selected = ids[0]
+						}
+					})
+				a.invalidate()
+			}
+			return d
+		})
+	})
+}
+
+// captureFieldsCard edits the selected profile's capture settings with
+// dropdowns fed by the connected device's capabilities.
+func (a *App) captureFieldsCard(th *material.Theme, st *panelState, gtx layout.Context) layout.Dimensions {
+	pst := &st.settings.profiles
+	if pst.selected == "" {
+		pst.selected = a.ctrl.ActiveProfileID()
+	}
+	cur, fromYAML := a.captureDetail(st)
 	if cur.ID == "" {
 		return layout.Dimensions{}
 	}
-	return settingsCard(th, gtx, "Settings of “"+cur.Name+"”", func(gtx layout.Context) layout.Dimensions {
+	ch := a.ctrl.ProfileFieldOptions()
+	c := &st.settings.capture
+
+	// One helper per field: label, button, popup with the offered set.
+	field := func(label string, kind int, value string, b *widget.Clickable,
+		title string, opts []dropdownOption, current string,
+		commit func(string)) layout.FlexChild {
+		return layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			row := layout.Flex{Axis: layout.Horizontal, Spacing: layout.SpaceBetween}
+			return row.Layout(gtx,
+				layout.Rigid(txt(th, sizeSmallSp, T.faint, label).Layout),
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					dd, clicked := tapButtonH(th, gtx, b, value+"  ›", T.surface, T.text, sizeBodySp, unit.Dp(48))
+					if clicked {
+						c.kind = kind
+						c.dd.openWith(title, false, opts, []string{current},
+							func(ids []string) {
+								if len(ids) == 1 && ids[0] != "" {
+									commit(ids[0])
+								}
+							})
+						a.invalidate()
+					}
+					return dd
+				}),
+			)
+		})
+	}
+
+	sizeOpts := make([]dropdownOption, 0, len(ch.Sizes))
+	for _, key := range ch.Sizes {
+		sizeOpts = append(sizeOpts, dropdownOption{ID: key, Label: app.PageSizeLabel(key), Current: key == cur.PageSize})
+	}
+	modeOpts := make([]dropdownOption, 0, len(ch.Modes))
+	for _, key := range ch.Modes {
+		modeOpts = append(modeOpts, dropdownOption{ID: key, Label: app.ModeLabel(key), Current: key == cur.Mode})
+	}
+	resOpts := make([]dropdownOption, 0, len(ch.Resolutions))
+	for _, r := range ch.Resolutions {
+		resOpts = append(resOpts, dropdownOption{ID: strconv.Itoa(r), Label: strconv.Itoa(r) + " dpi", Current: r == cur.Resolution})
+	}
+
+	// Apply through the SAME controller entry point the old grid used,
+	// re-reading the profile at commit time so a stale frame can never
+	// write old values over newer ones.
+	apply := func(size, mode string, res string) {
+		fresh, _ := a.captureDetail(st)
+		if fresh.ID == "" {
+			return
+		}
+		resolution := cur.Resolution
+		if res != "" {
+			if v, err := strconv.Atoi(res); err == nil {
+				resolution = v
+			}
+		}
+		ps, pm := fresh.PageSize, fresh.Mode
+		if size != "" {
+			ps = size
+		}
+		if mode != "" {
+			pm = mode
+		}
+		if err := a.ctrl.SetProfileSize(fresh.ID, ps, pm, resolution); err != nil {
+			pst.note, pst.noteBad = "The scanner won't take that setting.", true
+		} else {
+			pst.note, pst.noteBad = "", false
+		}
+	}
+
+	return settingsCard(th, gtx, "Capture settings for “"+cur.Name+"”", func(gtx layout.Context) layout.Dimensions {
 		col := layout.Flex{Axis: layout.Vertical, Spacing: layout.SpaceEvenly}
 		children := []layout.FlexChild{
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				sizeNames := make([]string, len(app.ProfilePageSizes))
-				for k, key := range app.ProfilePageSizes {
-					sizeNames[k] = app.PageSizeLabel(key)
-				}
-				d, i := chipGrid(th, gtx, pst.sizeBars[:], sizeNames, app.PageSizeLabel(cur.PageSize), sizePerRow, false)
-				if i >= 0 {
-					_ = a.ctrl.SetProfileSize(pst.selected, app.ProfilePageSizes[i], cur.Mode, cur.Resolution)
-				}
-				return d
-			}),
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				modeNames := make([]string, len(app.ProfileModes))
-				for k, key := range app.ProfileModes {
-					modeNames[k] = app.ModeLabel(key)
-				}
-				d, i := chipGrid(th, gtx, pst.modeBars[:], modeNames, app.ModeLabel(cur.Mode), sizePerRow, false)
-				if i >= 0 {
-					_ = a.ctrl.SetProfileSize(pst.selected, cur.PageSize, app.ProfileModes[i], cur.Resolution)
-				}
-				return d
-			}),
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				d, i := chipGrid(th, gtx, pst.resBars[:], resChoices(), strconv.Itoa(cur.Resolution), sizePerRow, false)
-				if i >= 0 {
-					_ = a.ctrl.SetProfileSize(pst.selected, cur.PageSize, cur.Mode, app.ProfileResolutions[i])
-				}
-				return d
-			}),
-			layout.Rigid(txt(th, sizeSmallSp, T.faint, editorHint(fromYAML)).Layout),
+			field("Page size", ddSize, app.PageSizeLabel(cur.PageSize), &c.sizeBtn, "Page size", sizeOpts, cur.PageSize,
+				func(id string) { apply(id, "", "") }),
+			field("Mode", ddMode, app.ModeLabel(cur.Mode), &c.modeBtn, "Mode", modeOpts, cur.Mode,
+				func(id string) { apply("", id, "") }),
+			field("Resolution", ddRes, strconv.Itoa(cur.Resolution)+" dpi", &c.resBtn, "Resolution", resOpts, strconv.Itoa(cur.Resolution),
+				func(id string) { apply("", "", id) }),
+			layout.Rigid(txt(th, sizeSmallSp, T.faint, capabilityNote(ch)).Layout),
+			layout.Rigid(txt(th, sizeSmallSp, T.faint, captureHint(fromYAML)).Layout),
+		}
+		if pst.note != "" {
+			col := T.faint
+			if pst.noteBad {
+				col = T.danger
+			}
+			children = append(children, layout.Rigid(txt(th, sizeSmallSp, col, pst.note).Layout))
 		}
 		return col.Layout(gtx, children...)
 	})
 }
 
-func editorHint(fromYAML bool) string {
+// capabilityNote is the honest footer: which offers came from the
+// hardware, which from config because the hardware is unknown.
+func capabilityNote(ch app.CaptureChoices) string {
+	if ch.SizesFromDevice && ch.ModesFromDevice && ch.ResolutionsFromDevice {
+		return "Options come from the connected scanner."
+	}
+	if !ch.SizesFromDevice && !ch.ModesFromDevice && !ch.ResolutionsFromDevice {
+		return "Scanner capabilities unknown — options from config."
+	}
+	var fromCfg []string
+	if !ch.SizesFromDevice {
+		fromCfg = append(fromCfg, "sizes")
+	}
+	if !ch.ModesFromDevice {
+		fromCfg = append(fromCfg, "modes")
+	}
+	if !ch.ResolutionsFromDevice {
+		fromCfg = append(fromCfg, "resolution")
+	}
+	return "From the scanner except " + strings.Join(fromCfg, ", ") + " (unknown)."
+}
+
+// captureHint replaces editorHint: Update lives on the Profiles tab now.
+func captureHint(fromYAML bool) string {
 	if fromYAML {
-		return "From config. Tap Update to keep these changes."
+		return "From config. Update it on the Profiles tab to keep these changes."
 	}
 	return "Panel profile: every change here is saved."
 }
@@ -1111,14 +1285,6 @@ func profileOptionIDE(opts []app.ProfileOption, id string) bool {
 		}
 	}
 	return false
-}
-
-func resChoices() []string {
-	out := make([]string, 0, len(app.ProfileResolutions))
-	for _, r := range app.ProfileResolutions {
-		out = append(out, strconv.Itoa(r))
-	}
-	return out
 }
 
 // --- queue (Ready badge sheet) -----------------------------------------------------------

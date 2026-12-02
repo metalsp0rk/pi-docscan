@@ -127,9 +127,12 @@ func (c *Controller) SetProfileOCRMode(idOrProfile, mode string) error {
 	return nil
 }
 
-// SetProfileSize picks a named page size for an existing profile; mode and
-// resolution take values from short lists (200, 300, 600) — never free
-// numeric entry (spec § Settings).
+// SetProfileSize picks a named page size for an existing profile; mode
+// and resolution come from the Capture dropdowns — never free numeric
+// entry (spec § Settings). The accepted set is the short list UNION
+// what the connected device actually offers (issue #68): a scanner
+// that advertises 120 dpi or A5 via scanimage -A can be set to it,
+// while values the panel has no geometry or words for stay refused.
 func (c *Controller) SetProfileSize(idOrProfile, pageSize, mode string, resolution int) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -138,20 +141,15 @@ func (c *Controller) SetProfileSize(idOrProfile, pageSize, mode string, resoluti
 		return fmt.Errorf("app: unknown profile %q", idOrProfile)
 	}
 	p := c.prof[id]
-	switch pageSize {
-	case "letter", "legal", "a4", "a5", "receipt", "card", "photo", "auto":
-	default:
+	ch := c.profileFieldOptionsLocked(p)
+	if !contains(ch.Sizes, pageSize) {
 		return fmt.Errorf("app: unknown page size %q", pageSize)
 	}
-	switch mode {
-	case "color", "gray", "lineart":
-	default:
+	if !contains(ch.Modes, mode) {
 		return fmt.Errorf("app: unknown mode %q", mode)
 	}
-	switch resolution {
-	case 200, 300, 600:
-	default:
-		return fmt.Errorf("app: resolution must be 200, 300, or 600; got %d", resolution)
+	if !containsInt(ch.Resolutions, resolution) {
+		return fmt.Errorf("app: resolution %d is not on this scanner", resolution)
 	}
 	p.PageSize, p.Mode, p.Resolution = pageSize, mode, resolution
 	c.persistIfPanel(id)
