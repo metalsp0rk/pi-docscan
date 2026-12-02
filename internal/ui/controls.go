@@ -177,9 +177,7 @@ func (cb *chipBar) layout(th *material.Theme, gtx layout.Context, opts []string,
 	for i := range opts {
 		i, o := i, opts[i]
 		children = append(children, layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-			// 2dp on all sides: chips need to breathe as separate
-			// targets, not read as one connected bar (owner tweak).
-			return layout.UniformInset(unit.Dp(2)).Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+			return layout.UniformInset(chipPad).Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 				if cb.disable {
 					return inert(th, gtx, cb.clicks[i], o, sizeBodySp)
 				}
