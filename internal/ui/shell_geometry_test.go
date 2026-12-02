@@ -28,14 +28,21 @@ const (
 
 type shot struct{ img *image.RGBA }
 
-func shellScreenshot(t *testing.T, h *harness) *shot {
+// glWindow must be created BEFORE a test starts controller work: a skip
+// mid-scan would strand a busy controller (nothing writes, but the
+// harness must still untangle it at cleanup, and a skipped test should
+// never have side effects at all).
+func glWindow(t *testing.T) *headless.Window {
 	t.Helper()
 	w, err := headless.NewWindow(px, py)
 	if err != nil {
 		t.Skip("no headless GPU context here:", err)
 	}
-	defer w.Release()
+	return w
+}
 
+func shellScreenshot(t *testing.T, h *harness, w *headless.Window) *shot {
+	t.Helper()
 	ops := new(op.Ops)
 	h.a.render(testTheme(t), h.st, frameCtx(ops))
 	if err := w.Frame(ops); err != nil {
@@ -104,10 +111,12 @@ var rightBox = []int{px - 260 - 12 - 8, 70, px - 4, py - 90}
 // left. This failed when the unpinned action column measured the whole
 // panel and Flexed the choices to zero.
 func TestReadyShellGeometryPutsScanOnTheRight(t *testing.T) {
+	gl := glWindow(t)
+	defer gl.Release()
 	h := newHarness(t)
 	h.waitFor("Ready", func(s app.Snapshot) bool { return s.Screen == app.ScreenReady })
 
-	s := shellScreenshot(t, h)
+	s := shellScreenshot(t, h, gl)
 
 	if n := s.countNear(rightBox[0], rightBox[1], rightBox[2], rightBox[3], rgbPrimary, 8); n < 8000 {
 		t.Errorf("Scan button primary pixels in right column = %d, want a big blue button (>= 8000); shell collapsed?", n)
@@ -136,6 +145,8 @@ func TestReadyShellGeometryPutsScanOnTheRight(t *testing.T) {
 // TestBusyShellGeometryAbortOnTheRight: while a scan runs, the red
 // Abort occupies the same right column (and no blue Scan remains).
 func TestBusyShellGeometryAbortOnTheRight(t *testing.T) {
+	gl := glWindow(t)
+	defer gl.Release()
 	h := newHarnessCapture(t, func(root, _ string) app.Capturer {
 		return &slowCapture{root: root}
 	})
@@ -145,7 +156,7 @@ func TestBusyShellGeometryAbortOnTheRight(t *testing.T) {
 	}
 	h.waitFor("Working", func(s app.Snapshot) bool { return s.Screen == app.ScreenWorking })
 
-	s := shellScreenshot(t, h)
+	s := shellScreenshot(t, h, gl)
 
 	if n := s.countNear(rightBox[0], rightBox[1], rightBox[2], rightBox[3], rgbDanger, 8); n < 8000 {
 		t.Errorf("Abort red pixels in right column = %d, want >= 8000", n)
