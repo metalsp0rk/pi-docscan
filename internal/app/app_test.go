@@ -137,7 +137,28 @@ state:
 		}
 	}()
 	t.Cleanup(func() { close(tickerDone) })
+	t.Cleanup(h.drain) // must run BEFORE t.TempDir removes the spool
 	return h
+}
+
+// drain waits for an abandoned scan to finish before the test's TempDir
+// cleanup tears the spool out from under fakeCapture's page fixture (the
+// fixture panics when its root vanishes mid-write — correct for a broken
+// fixture, fatal for the whole package when a test simply ended while
+// Working). LIFO: cleanups registered here run before TempDir removal.
+func (h *harness) drain() {
+	if h.c == nil {
+		return
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		s := h.c.Snapshot()
+		if s.Busy == BusyNone && s.Prompt == nil {
+			return
+		}
+		time.Sleep(2 * time.Millisecond)
+	}
+	h.t.Errorf("harness drain: controller still busy/prompting at cleanup; spool teardown would race (test must resolve its scan)")
 }
 
 func (h *harness) waitForSnap(what string, cond func(Snapshot) bool) Snapshot {
@@ -294,6 +315,9 @@ func TestPressScanOnlyFromReady(t *testing.T) {
 	if err := h.c.PressScan(context.Background()); err == nil {
 		t.Fatal("second press during Working must be refused")
 	}
+	// Finish what we started before returning: abandoning the goroutine
+	// races TempDir cleanup against fakeCapture's page writes.
+	h.waitForSnap("Check", func(s Snapshot) bool { return s.Screen == ScreenCheck })
 }
 
 func TestPressScanDisabledWithoutScanner(t *testing.T) {

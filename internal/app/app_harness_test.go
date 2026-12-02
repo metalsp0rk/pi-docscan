@@ -109,6 +109,7 @@ state:
 		t.Fatal(err)
 	}
 	h.c = c
+	t.Cleanup(h.drain) // quiesce before TempDir teardown
 	return h
 }
 

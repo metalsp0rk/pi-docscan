@@ -123,6 +123,20 @@ state:
 	ctrl.SetScanner(app.ScannerInfo{Available: true, Name: "Test Scanner"})
 	a := New(cfg, ctrl)
 	a.runCtx = context.Background()
+	// Same contract as the app harness: no abandoned scan may outlive the
+	// temp spool (fixture writes panic if the root vanishes).
+	t.Cleanup(func() {
+		deadline := time.Now().Add(5 * time.Second)
+		for time.Now().Before(deadline) {
+			s := ctrl.Snapshot()
+			if s.Busy == app.BusyNone && s.Prompt == nil {
+				return
+			}
+			time.Sleep(2 * time.Millisecond)
+		}
+		t.Errorf("harness drain: controller still busy/prompting at cleanup")
+	})
+
 	return &harness{t: t, cfg: cfg, ctrl: ctrl, a: a, st: newPanelState(), db: store, deliverer: del, frame: new(op.Ops)}
 }
 
