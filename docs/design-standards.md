@@ -93,4 +93,8 @@ this file changed in the same PR first.
   into a deleted temp dir, and the fixture's (correct) panic kills the
   whole package — this is exactly how CI once died. Tests that reach
   `Working` explicitly reach a terminal state too (usually by tapping
-  the same Abort the shell advertises).
+  the same Abort the shell advertises). If the drain still finds a
+  scan, it CANCELS it before teardown. And anything optional that can
+  skip must probe BEFORE doing work: a GL-gated test that skipped
+  mid-scan turned a clean skip into a cleanup failure. Skips must be
+  side-effect-free.
