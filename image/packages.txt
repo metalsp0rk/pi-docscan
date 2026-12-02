@@ -11,6 +11,15 @@ seatd=0.9.1-r0
 cage=0.2.0-r0
 dbus=1.16.2-r1
 mesa-dri-gallium=25.1.9-r0
+# The app's OWN runtime libraries (found by the L1 qemu test: a pinned
+# image could not launch /usr/bin/docscan). cage pulls the server-side
+# wayland libs only; Gio needs the client/cursor/egl ones plus EGL and
+# xkbcommon (readelf -d on the musl-arm64 binary is the source here).
+mesa-gles=25.1.9-r0
+wayland-libs-client=1.23.1-r3
+wayland-libs-cursor=1.23.1-r3
+wayland-libs-egl=1.23.1-r3
+libxkbcommon=1.8.1-r2
 linux-rpi=6.12.115-r0
 raspberrypi-bootloader=1.20260619-r0
 linux-firmware-brcm=20250509-r0

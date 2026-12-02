@@ -11,7 +11,7 @@ set -euo pipefail
 IMG=${1:-}
 [ -f "$IMG" ] || { echo "usage: image/verify.sh <image.img>" >&2; exit 1; }
 cd "$(dirname "$IMG")"; IMG=$(basename "$IMG")
-TMP=$(mktemp -d ./verify.XXXX)
+TMP=$(mktemp -d)  # the image dir may be a read-only mount; go local
 trap 'rm -rf "$TMP"' EXIT
 
 fail=0
@@ -24,7 +24,12 @@ grep -q 'type=c'    "$TMP/pt" || bad "no FAT (c) partition"
 grep -q 'type=83'   "$TMP/pt" || bad "no Linux (83) partition"
 # sfdisk pads with spaces; sed on the keys is robust (awk field-split
 # on the "start=|, *" alternation ate the wrong separators).
-num(){ sed -n "/$2/{s/.*$3= *\([0-9]\+\).*/\1/p;q}" "$TMP/pt"; }
+num(){ awk -v pat="$2" -v key="$3" '
+	$0 ~ pat {
+		if (match($0, key "= *[0-9]+")) {
+			v = substr($0, RSTART, RLENGTH); gsub(/[^0-9]/, "", v); print v; exit
+		}
+	}' "$TMP/pt"; }
 P1=$(num . type=c  start); S1=$(num . type=c  size)
 P2=$(num . type=83 start); S2=$(num . type=83 size)
 [ -n "$P1" ] && [ -n "$S1" ] && [ -n "$P2" ] && [ -n "$S2" ] || bad "partition table parse"
@@ -64,6 +69,22 @@ debugfs -R "stat /etc/docscan/config.yaml" "$TMP/p2" 2>/dev/null | grep -q 'Mode
 	&& ok "config.yaml is 0640" || bad "config.yaml mode wrong"
 debugfs -R "stat /usr/bin/docscan" "$TMP/p2" 2>/dev/null | grep -q 'Mode.*0755' \
 	&& ok "binary 0755" || bad "binary mode wrong"
+
+echo "== ownership (numeric: uid names come from the image's own passwd)"
+DS_UID=$(debugfs -R "cat /etc/passwd" "$TMP/p2" 2>/dev/null | awk -F: '$1=="docscan"{print $3; exit}')
+DS_GID=$(debugfs -R "cat /etc/group" "$TMP/p2" 2>/dev/null | awk -F: '$1=="docscan"{print $3; exit}')
+[ -n "$DS_UID" ] && ok "docscan uid=$DS_UID gid=$DS_GID exists" || { bad "no docscan user"; DS_UID=1000; DS_GID=1000; }
+# debugfs prints "User: UID Group: GID ..." on ONE line: $2 is always
+# the uid, so Group must be found BY FIELD, not by a second pattern
+# (that exact bug read 0:0 for a 0:1001 file once).
+ownn(){ debugfs -R "stat $1" "$TMP/p2" 2>/dev/null | awk '
+	/User: /{ for (i = 1; i < NF; i++) { if ($i == "User:") u = $(i+1); if ($i == "Group:") g = $(i+1) } }
+	END{ print u":"g }'; }
+for pair in "/var/spool/docscan $DS_UID:$DS_GID" "/var/lib/docscan $DS_UID:$DS_GID" "/etc/docscan/environment $DS_UID:$DS_GID" "/etc/docscan/config.yaml 0:$DS_GID" "/usr/bin/docscan 0:0"; do
+	set -- $pair
+	got=$(ownn "$1")
+	[ "$got" = "$2" ] && ok "$1 owned $2" || bad "$1 owned $got (want $2)"
+done
 r /etc/init.d | grep -q docscan.mount || true
 debugfs -R "rm /nonexistent" "$TMP/p2" >/dev/null 2>&1 || true # keep debugfs honest, never write
 

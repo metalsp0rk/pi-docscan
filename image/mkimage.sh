@@ -55,13 +55,11 @@ if [ "${PRESERVE_ROOT:-0}" = 1 ] && [ -f "$ROOT/etc/apk/database" ]; then
 fi
 # Delete CONTENTS (never $ROOT itself: it may be a mount point).
 [ "$SKIP_APK" = 1 ] || find "$ROOT" -mindepth 1 -delete
-if [ "$SKIP_APK" != 1 ]; then
-	mkdir -p "$ROOT/etc/apk/keys"
-	cp /etc/apk/keys/*.pub "$ROOT/etc/apk/keys/" 2>/dev/null || true
-	cp "$REPO"/image/keys/*.pub "$ROOT/etc/apk/keys/"
-	printf 'https://dl-cdn.alpinelinux.org/alpine/v%s/main\nhttps://dl-cdn.alpinelinux.org/alpine/v%s/community\n' \
-		"$ALPINE_V" "$ALPINE_V" >"$ROOT/etc/apk/repositories"
-fi
+mkdir -p "$ROOT/etc/apk/keys"
+cp /etc/apk/keys/*.pub "$ROOT/etc/apk/keys/" 2>/dev/null || true
+cp "$REPO"/image/keys/*.pub "$ROOT/etc/apk/keys/"
+printf 'https://dl-cdn.alpinelinux.org/alpine/v%s/main\nhttps://dl-cdn.alpinelinux.org/alpine/v%s/community\n' \
+	"$ALPINE_V" "$ALPINE_V" >"$ROOT/etc/apk/repositories"
 
 # Pins: base list + conditional add-ons. A file with no pins is skipped.
 PINS=$(sed -e 's/#.*//' -e 's/[[:space:]]//g' "$REPO/image/packages.txt" | grep -v '^$' || true)
@@ -74,12 +72,15 @@ for extra in packages-driver.txt $( [ "$PROFILE" = dev ] && echo packages-dev.tx
 	[ -n "$more" ] && { say "pins: + $extra"; PINS="$PINS
 $more"; }
 done
-if [ "$SKIP_APK" != 1 ]; then
-	say "installing $(echo "$PINS" | wc -l) pinned packages into the rootfs"
-	# shellcheck disable=SC2086
-	apk --root "$ROOT" --initdb add $PINS
-	say "apk complete"
-fi
+# add is RECONCILING: an existing (PRESERVE_ROOT) root only installs
+# the diff against the pins; a fresh one installs everything. Only
+# --initdb is conditional (it would discard a reused database).
+say "installing $(echo "$PINS" | wc -l) pinned packages into the rootfs"
+INITDB=""
+[ "$SKIP_APK" = 1 ] || INITDB="--initdb"
+# shellcheck disable=SC2086
+apk --root "$ROOT" $INITDB add $PINS
+say "apk complete"
 
 # --- stage the app + image scripts, then run THE provisioning script ---------
 mkdir -p "$STAGE"
@@ -158,7 +159,10 @@ say "boot FAT populated ($(mdir -b -i "$FAT" :: | wc -l) top-level entries)"
 rm -rf "$ROOT/opt/docscan-stage"
 : "${ROOT:?}" # never let a blank wipe the wrong path
 rm -rf "$ROOT"/dev/* "$ROOT"/tmp/* "$ROOT"/run/* 2>/dev/null || true
-chown -R 0:0 "$ROOT"
+# NO blanket chown here: mke2fs -d preserves the tree's ownership, and
+# provisioning legitimately hands /var/{lib,spool}/docscan and
+# /etc/docscan/{config.yaml,environment} to the docscan uid (spec
+# § Accounts and paths, § Security). The L1 live tier asserts this.
 ROOTFS=$OUT/root.ext4
 rm -f "$ROOTFS"
 # -d into a FILE needs an explicit size: content + 15% + 64 MiB of
