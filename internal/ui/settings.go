@@ -1,6 +1,8 @@
 package ui
 
 import (
+	"fmt"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -187,6 +189,7 @@ type queueRowClicks struct {
 func (a *App) layoutSettings(th *material.Theme, st *panelState, gtx layout.Context, snap app.Snapshot) {
 	sst := &st.settings
 	sst.dests.init()
+	before := a.settingsSig(st)
 	layout.UniformInset(pad).Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 		flex := layout.Flex{Axis: layout.Vertical, Spacing: layout.SpaceEvenly}
 		flex.Layout(gtx,
@@ -217,6 +220,50 @@ func (a *App) layoutSettings(th *material.Theme, st *panelState, gtx layout.Cont
 		)
 		return layout.Dimensions{Size: gtx.Constraints.Min}
 	})
+	// Local state is not controller state: switching tabs, selecting a
+	// row, or opening a confirmation changes nothing the controller knows
+	// about, so notify() never fires and the frame that CONSUMED the tap
+	// has already committed to painting the old colors. Without this
+	// wake the panel sits on the stale frame until the next unrelated
+	// event (issue #58 live-usage report: "clicking doesn't always
+	// update"). The signature captures everything the tabs paint from
+	// local state; any write during layout (which is synchronous) shows
+	// up as a diff and schedules the repaint.
+	if after := a.settingsSig(st); after != before {
+		a.invalidate()
+	}
+}
+
+// settingsSig flattens every piece of Settings-local state that affects
+// painting into one comparable string. Map keys are sorted so two equal
+// states always hash equal (random map order would invalidate every
+// frame and spin the loop).
+func (a *App) settingsSig(st *panelState) string {
+	s := &st.settings
+	s.dests.mu.Lock()
+	lines := make([]string, 0, len(s.dests.lines))
+	for k, v := range s.dests.lines {
+		lines = append(lines, k+"\x00"+v)
+	}
+	busy := make([]string, 0, len(s.dests.busy))
+	for k, v := range s.dests.busy {
+		busy = append(busy, fmt.Sprintf("%s\x00%v", k, v))
+	}
+	s.dests.mu.Unlock()
+	sort.Strings(lines)
+	sort.Strings(busy)
+	s.device.mu.Lock()
+	devLine := s.device.line
+	s.device.mu.Unlock()
+	p := &s.profiles
+	return fmt.Sprintf("%d|%s|%s|%s|%v|%v|%v|%v|%v|%s|%s|%s|%d|%d",
+		s.tab,
+		s.pipeline.optsFor,
+		p.selected, p.note, p.confirming, p.noteBad,
+		s.device.isBusy("retry"), s.device.isBusy("rescan"), s.device.isBusy("restart"),
+		devLine,
+		strings.Join(lines, "\x01"), strings.Join(busy, "\x01"),
+		len(p.rows), len(s.tabs.clicks))
 }
 
 // tabCards builds the active tab's cards as closures over this frame.
@@ -889,6 +936,7 @@ func resChoices() []string {
 // screen, with Back (spec § Ready: tap = retry or discard).
 func (a *App) layoutQueueSheet(th *material.Theme, st *panelState, gtx layout.Context) {
 	sheet := &st.ready.queueSheet
+	before := sheet.open
 	layout.UniformInset(pad).Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 		flex := layout.Flex{Axis: layout.Vertical, Spacing: layout.SpaceBetween}
 		flex.Layout(gtx,
@@ -905,6 +953,9 @@ func (a *App) layoutQueueSheet(th *material.Theme, st *panelState, gtx layout.Co
 		)
 		return layout.Dimensions{Size: gtx.Constraints.Min}
 	})
+	if sheet.open != before { // Back is local state: wake for the repaint
+		a.invalidate()
+	}
 }
 
 // queueList renders waiting jobs with retry/discard.

@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -213,5 +214,74 @@ func TestSettingsDeviceTabMaintenance(t *testing.T) {
 			t.Fatal("restart never reported")
 		}
 		time.Sleep(5 * time.Millisecond)
+	}
+}
+
+// The live panel sat on stale frames: tab switches, selections and
+// dialogs are UI-LOCAL state — the controller never notifies for them,
+// and the frame that consumed the tap had already committed to painting
+// the old state. Every local write must wake the window, and idle
+// frames must NOT (an always-diffing signature would spin the loop).
+func TestSettingsLocalChangesWakeThePanel(t *testing.T) {
+	h := newHarness(t)
+	openSettings(t, h)
+
+	var wakes int32
+	h.a.wake = func() { atomic.AddInt32(&wakes, 1) }
+
+	// Steady frame: nothing changed, nothing may wake.
+	h.render()
+	if n := atomic.LoadInt32(&wakes); n != 0 {
+		t.Fatalf("idle Settings frame woke %d times (wake loop)", n)
+	}
+
+	// The frame that consumes a tab tap must schedule the repaint.
+	h.st.settings.tabs.clicks[tabProfiles].Click()
+	h.render()
+	if atomic.LoadInt32(&wakes) == 0 {
+		t.Fatal("the frame applying a local change must invalidate")
+	}
+
+	// Delete-confirmation toggle is local too.
+	wakes = 0
+	h.st.settings.profiles.deleteBtn.Click()
+	h.render()
+	if atomic.LoadInt32(&wakes) == 0 {
+		t.Fatal("opening the delete confirmation must invalidate")
+	}
+	wakes = 0
+	h.render()
+	if n := atomic.LoadInt32(&wakes); n != 0 {
+		t.Fatalf("settled confirmation woke %d times", n)
+	}
+}
+
+func TestQueueSheetBackWakes(t *testing.T) {
+	h := newHarness(t)
+	h.waitFor("Ready", func(s app.Snapshot) bool { return s.Screen == app.ScreenReady })
+	h.render()
+
+	var wakes int32
+	h.a.wake = func() { atomic.AddInt32(&wakes, 1) }
+
+	// Open (badge path is QueueCount>0-only in fixtures, so open like
+	// the badge does) and settle: the sheet renders every following
+	// frame; none of them may wake on their own.
+	h.st.ready.queueSheet.open = true
+	h.render()
+	wakes = 0
+	h.render()
+	if n := atomic.LoadInt32(&wakes); n != 0 {
+		t.Fatalf("idle queue sheet woke %d times (wake loop)", n)
+	}
+
+	// Back flips local state and must schedule the repaint to Ready.
+	h.st.ready.queueSheet.back.Click()
+	h.render()
+	if atomic.LoadInt32(&wakes) == 0 {
+		t.Fatal("closing the queue sheet must invalidate")
+	}
+	if h.st.ready.queueSheet.open {
+		t.Fatal("Back must close the sheet")
 	}
 }
