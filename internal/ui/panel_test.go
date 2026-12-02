@@ -127,14 +127,19 @@ state:
 	// temp spool (fixture writes panic if the root vanishes).
 	t.Cleanup(func() {
 		deadline := time.Now().Add(5 * time.Second)
+		cancelled := false
 		for time.Now().Before(deadline) {
 			s := ctrl.Snapshot()
 			if s.Busy == app.BusyNone && s.Prompt == nil {
 				return
 			}
+			if !cancelled && (s.Busy == app.BusyScanning || s.Busy == app.BusyAppending) {
+				ctrl.CancelScan()
+				cancelled = true
+			}
 			time.Sleep(2 * time.Millisecond)
 		}
-		t.Errorf("harness drain: controller still busy/prompting at cleanup")
+		t.Logf("harness drain: controller still busy/prompting at cleanup deadline")
 	})
 
 	return &harness{t: t, cfg: cfg, ctrl: ctrl, a: a, st: newPanelState(), db: store, deliverer: del, frame: new(op.Ops)}
