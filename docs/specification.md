@@ -152,8 +152,19 @@ Settings can:
 - Toggle deskew, sharpen, and text recognition on a profile (each a separate padded row), and pick its named page size, mode, and resolution from short lists (200, 300, 600), rendered as the same fixed-width 3-wide chip grid the Ready screen uses. Not a free numeric field.
 - Show the discovered scanner, and rescan for devices.
 - Show the queue and retry or discard a job.
+- Manage profiles (issue #58): **New** copies the current settings into a
+  new panel profile, **Delete** removes one (with a confirmation the UI
+  owns; a deleted YAML profile stays deleted via a tombstone), **Apply**
+  activates the selection, and **Update** saves the current settings into
+  it so edits survive restart. Panel-managed profiles and explicit
+  Updates live in the state database and overlay the YAML list; the YAML
+  file itself is never written by the panel. The last profile cannot be
+  deleted.
 
-Creating a destination, a password, or a new profile name is a YAML change in v1. The panel edits choices among things that already exist. An on-screen keyboard is a follow-up, and it must not leak back onto Ready, Working, or Check.
+Creating a destination or a password stays a YAML change. A new profile
+name is typed only once the on-screen keyboard (#59) exists; until then
+New generates a 24-character random display name. The keyboard must not
+leak back onto Ready, Working, or Check.
 
 ## How a scan runs
 
@@ -399,6 +410,7 @@ scanner:
   device: auto
   timeout: 120s
   adf_reverses_stack: false
+  services: [saned]   # optional; what "Service restart" restarts (Device tab)
 
 pipeline:
   deskew: true
@@ -409,6 +421,7 @@ pipeline:
 
 profiles:
   - name: Letter
+    id: 3f1a2b3c-4d5e-4f60-8a71-92b3c4d5e6f7   # optional; a stable UUID key
     page_size: letter
     mode: gray
     resolution: 300
@@ -454,6 +467,14 @@ state:
 ```
 
 `{name}` in a path template is the generated filename. A profile field overrides the matching `pipeline` default. Omitted fields inherit.
+
+Profiles are keyed by a UUID (`profiles[].id`), and the name is for display
+only: two profiles may share a name. A YAML profile without an id gets one
+on load; once the panel Updates a profile, the assigned id is kept in the
+state database so it stops moving. `scanner.services` lists the service
+units (systemd or OpenRC) that the Device tab's "Service restart"
+restarts; empty (default) means the button honestly reports that nothing
+is configured.
 
 Startup also checks, without failing the process unless noted:
 

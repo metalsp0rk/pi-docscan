@@ -44,13 +44,57 @@ func captureFactory(cfg *config.Config, logf func(level, msg string)) func(spool
 func discover(cfg *config.Config, ctx context.Context) app.ScannerInfo {
 	caps, err := scan.Discover(scan.ExecRunner{}, cfg.Scanner.Device, nil)
 	if err == nil {
-		return app.ScannerInfo{Available: true, Name: caps.Device}
+		return app.ScannerInfo{Available: true, Name: caps.Device, State: app.ScannerReady}
 	}
-	reason := app.SentenceNoScanner
 	if strings.Contains(err.Error(), "scanimage not found") {
-		reason = app.SentenceScanNotInstalled
+		// The tool itself is missing: nothing to answer, not a failure
+		// to ask. The Device tab shows "Not ready".
+		return app.ScannerInfo{Reason: app.SentenceScanNotInstalled, State: app.ScannerNotReady}
 	}
-	return app.ScannerInfo{Available: false, Reason: reason}
+	// We asked and the attempt failed (device vanished, sane broke):
+	// honestly "Error", not "there is no scanner".
+	return app.ScannerInfo{Name: cfg.Scanner.Device, Reason: app.SentenceNoScanner, State: app.ScannerError}
+}
+
+// discoverDevices backs the Device tab list (scanimage -L).
+func discoverDevices(cfg *config.Config) func(context.Context) []app.DeviceInfo {
+	return func(context.Context) []app.DeviceInfo {
+		devs, err := scan.ExecRunner{}.ListDevices()
+		if err != nil {
+			return nil
+		}
+		out := make([]app.DeviceInfo, 0, len(devs))
+		for _, d := range devs {
+			out = append(out, app.DeviceInfo{Name: d.Name, Label: d.Name})
+		}
+		return out
+	}
+}
+
+// restartServices restarts each configured scanner service, preferring
+// systemd and falling back to OpenRC (spec § Appliance supports both).
+func restartServices(logf func(level, msg string)) func(context.Context, []string) []app.ServiceOutcome {
+	return func(ctx context.Context, services []string) []app.ServiceOutcome {
+		out := make([]app.ServiceOutcome, 0, len(services))
+		for _, svc := range services {
+			var err error
+			if _, lookErr := exec.LookPath("systemctl"); lookErr == nil {
+				err = exec.CommandContext(ctx, "systemctl", "restart", svc).Run()
+			} else if _, lookErr := exec.LookPath("rc-service"); lookErr == nil {
+				err = exec.CommandContext(ctx, "rc-service", svc, "restart").Run()
+			} else {
+				err = fmt.Errorf("no service manager found")
+			}
+			if err != nil {
+				logf("warn", "service restart: "+svc+": "+err.Error())
+				out = append(out, app.ServiceOutcome{Service: svc, Detail: "The restart failed."})
+				continue
+			}
+			logf("info", "service restart: "+svc)
+			out = append(out, app.ServiceOutcome{Service: svc, OK: true, Detail: "Restarted."})
+		}
+		return out
+	}
 }
 
 func hasDevice() (bool, error) {

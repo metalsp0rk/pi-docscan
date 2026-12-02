@@ -113,16 +113,23 @@ func run() int {
 	if *once {
 		captureFor = onceCaptureFactory(*images, logf)
 		scannerInfo = func() app.ScannerInfo {
-			return app.ScannerInfo{Available: true, Name: "fixture"}
+			return app.ScannerInfo{Available: true, Name: "fixture", State: app.ScannerReady}
 		}
 	}
 
 	deps := app.Deps{
-		Store:        store,
-		CaptureFor:   captureFor,
-		Processor:    &pipelineProcessor{cfg: cfg, logf: logf},
-		Deliverer:    &deliverer{logf: logf},
-		Discover:     func(ctx context.Context) app.ScannerInfo { return discover(cfg, ctx) },
+		Store:           store,
+		CaptureFor:      captureFor,
+		Processor:       &pipelineProcessor{cfg: cfg, logf: logf},
+		Deliverer:       &deliverer{logf: logf},
+		Discover:        func(ctx context.Context) app.ScannerInfo { return discover(cfg, ctx) },
+		DiscoverDevices: discoverDevices(cfg),
+		RestartServices: restartServices(logf),
+		SelectDeviceFn: func(_ context.Context, name string) error {
+			logf("info", "device selected: "+name)
+			return nil
+		},
+		Profiles:     store,
 		TestDest:     testDestination,
 		OCRAvailable: ocrAvailable,
 		Now:          time.Now,

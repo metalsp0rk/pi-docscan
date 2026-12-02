@@ -55,6 +55,9 @@ type Scanner struct {
 	Device           string
 	Timeout          time.Duration
 	ADFReversesStack bool
+	// Services are the unit names the Device tab's "Service restart"
+	// button restarts (systemctl or rc-service). Optional.
+	Services []string
 }
 
 // Pipeline holds the defaults that profiles can override.
@@ -67,8 +70,12 @@ type Pipeline struct {
 }
 
 // Profile is a named paper and processing preset. Nil fields inherit the
-// matching pipeline default.
+// matching pipeline default. ID is the stable key (issue #58): names are
+// display-only and may repeat. YAML may carry an explicit id (a UUID);
+// when absent the app assigns one on load and panel edits persist under
+// it (spec § Settings → Profiles).
 type Profile struct {
+	ID             string
 	Name           string
 	PageSize       string
 	Mode           string
@@ -156,9 +163,10 @@ type rawDisplay struct {
 // rawScanner mirrors Scanner; Timeout is a string so a bad duration can be
 // reported against its field, not against the whole loader.
 type rawScanner struct {
-	Device           *string `yaml:"device"`
-	Timeout          *string `yaml:"timeout"`
-	ADFReversesStack *bool   `yaml:"adf_reverses_stack"`
+	Device           *string  `yaml:"device"`
+	Timeout          *string  `yaml:"timeout"`
+	ADFReversesStack *bool    `yaml:"adf_reverses_stack"`
+	Services         []string `yaml:"services"`
 }
 
 type rawPipeline struct {
@@ -170,6 +178,7 @@ type rawPipeline struct {
 }
 
 type rawProfile struct {
+	ID             *string  `yaml:"id"`
 	Name           *string  `yaml:"name"`
 	PageSize       *string  `yaml:"page_size"`
 	Mode           *string  `yaml:"mode"`

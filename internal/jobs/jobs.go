@@ -39,6 +39,19 @@ var migrations = [][]string{
 		`CREATE INDEX idx_jobs_state ON jobs(state)`,
 		`CREATE INDEX idx_jobs_due ON jobs(state, next_attempt_at)`,
 	},
+	{
+		// Panel-managed profiles (issue #58): overlays on the YAML list.
+		// doc is opaque JSON owned by the app layer; this package only
+		// stores it, mirroring how destination snapshots travel on jobs.
+		`CREATE TABLE profiles (
+			id TEXT PRIMARY KEY,
+			source TEXT NOT NULL,
+			state TEXT NOT NULL CHECK (state IN ('present','deleted')),
+			doc TEXT NOT NULL DEFAULT '',
+			name TEXT NOT NULL DEFAULT '',
+			created_at TEXT NOT NULL
+		)`,
+	},
 }
 
 // Store is an open SQLite-backed job queue. It is safe for concurrent use;

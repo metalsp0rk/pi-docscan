@@ -16,7 +16,8 @@ import (
 
 // ProfileDetail is one profile as the Settings screen shows and edits it.
 type ProfileDetail struct {
-	Name       string
+	ID         string // stable key (issue #58)
+	Name       string // display name
 	PageSize   string
 	Mode       string
 	Resolution int
@@ -42,7 +43,7 @@ var (
 type PageSizeOption struct {
 	Label    string // panel words: "Letter", "Business card"
 	Size     string // config size key: "letter", "card"
-	Profile  string // the profile selecting this chip activates
+	Profile  string // profile ID: selecting this chip activates that profile
 	Selected bool   // this chip is the current selection's size
 }
 
@@ -94,15 +95,15 @@ func (c *Controller) PageSizes() []PageSizeOption {
 	defer c.mu.Unlock()
 	bySize := map[string]PageSizeOption{}
 	var rest []PageSizeOption
-	for _, name := range c.profs {
-		size := strings.ToLower(strings.TrimSpace(c.prof[name].PageSize))
+	for _, id := range c.profs {
+		size := strings.ToLower(strings.TrimSpace(c.prof[id].PageSize))
 		if size == "" {
 			size = "auto"
 		}
 		if _, dup := bySize[size]; dup {
 			continue
 		}
-		opt := PageSizeOption{Label: sizeLabel(size), Size: size, Profile: name}
+		opt := PageSizeOption{Label: sizeLabel(size), Size: size, Profile: id}
 		bySize[size] = opt
 		if !contains(ProfilePageSizes, size) {
 			rest = append(rest, opt)
@@ -116,7 +117,7 @@ func (c *Controller) PageSizes() []PageSizeOption {
 	}
 	out = append(out, rest...)
 	for i := range out {
-		out[i].Selected = out[i].Profile == c.profName
+		out[i].Selected = out[i].Profile == c.profID
 	}
 	return out
 }
@@ -127,9 +128,9 @@ func (c *Controller) SelectPageSize(size string) error {
 	size = strings.ToLower(strings.TrimSpace(size))
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	for _, name := range c.profs {
-		if strings.ToLower(strings.TrimSpace(c.prof[name].PageSize)) == size {
-			c.profName = name
+	for _, id := range c.profs {
+		if strings.ToLower(strings.TrimSpace(c.prof[id].PageSize)) == size {
+			c.profID = id
 			c.notify()
 			return nil
 		}
@@ -144,10 +145,11 @@ func (c *Controller) ProfileDetails() []ProfileDetail {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	out := make([]ProfileDetail, 0, len(c.profs))
-	for _, name := range c.profs {
-		p := c.prof[name]
+	for _, id := range c.profs {
+		p := c.prof[id]
 		d := ProfileDetail{
-			Name:       name,
+			ID:         id,
+			Name:       c.labels[id],
 			PageSize:   p.PageSize,
 			Mode:       p.Mode,
 			Resolution: p.Resolution,
