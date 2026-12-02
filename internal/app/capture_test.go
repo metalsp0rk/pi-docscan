@@ -150,3 +150,56 @@ func TestProfileFieldOptionsMixedSources(t *testing.T) {
 		t.Fatalf("resolutions = %v, want the device's verbatim", ch.Resolutions)
 	}
 }
+
+// --- per-profile source (issue #75) ---
+
+func TestSetProfileSourcePinsDeviceSpelling(t *testing.T) {
+	c := newViewController(t, twoProfilesYAML)
+	seedCaps(t, c, "cap:dev", &DeviceCaps{Sources: []string{"Flatbed", "ADF"}})
+
+	if err := c.SetProfileSource("Copy", " adf "); err != nil {
+		t.Fatalf("case/space-tolerant match must pass: %v", err)
+	}
+	var d ProfileDetail
+	for _, pd := range c.ProfileDetails() {
+		if pd.Name == "Copy" {
+			d = pd
+		}
+	}
+	if d.Source != "ADF" {
+		t.Fatalf("pin must store the DEVICE spelling: %q", d.Source)
+	}
+	if err := c.SetProfileSource("Copy", "Transparency"); err == nil {
+		t.Fatal("a source the device does not report must be refused")
+	}
+	if err := c.SetProfileSource("Copy", "auto"); err != nil {
+		t.Fatalf("auto must clear: %v", err)
+	}
+	if got := c.ProfileDetails(); got[0].Source == "ADF" {
+		for _, pd := range got {
+			if pd.Name == "Copy" && pd.Source != "" {
+				t.Fatalf("auto must clear the pin, got %q", pd.Source)
+			}
+		}
+	}
+}
+
+func TestSetProfileSourceNeedsReportedSources(t *testing.T) {
+	c := newViewController(t, twoProfilesYAML)
+	c.SetScanner(ScannerInfo{Available: true, Name: "ghost"}) // no caps in cache
+	if err := c.SetProfileSource("Copy", "Flatbed"); err == nil {
+		t.Fatal("unknown sources must refuse a pin, not allow 'anything goes'")
+	}
+}
+
+func TestProfileFieldOptionsSources(t *testing.T) {
+	c := newViewController(t, twoProfilesYAML)
+	if ch := c.ProfileFieldOptions(); ch.SourcesFromDevice || len(ch.Sources) > 0 {
+		t.Fatal("no caps means no source vocabulary offered")
+	}
+	seedCaps(t, c, "cap:dev", &DeviceCaps{Sources: []string{"Flatbed", "ADF"}})
+	ch := c.ProfileFieldOptions()
+	if !ch.SourcesFromDevice || len(ch.Sources) != 2 || ch.Sources[0] != "Flatbed" {
+		t.Fatalf("device sources must be offered verbatim: %+v", ch)
+	}
+}

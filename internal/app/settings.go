@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 
 	"github.com/metalsp0rk/pi-docscan/internal/config"
 )
@@ -185,4 +186,42 @@ func (c *Controller) TestDestination(ctx context.Context, name string) error {
 		return fmt.Errorf("app: unknown destination %q", name)
 	}
 	return c.deps.TestDest(ctx, *found)
+}
+
+// SetProfileSource pins or clears a profile's scan source (issue #75).
+// "" / "auto" clear the pin (the intent matrix decides again). A real
+// pin is accepted only when the CONNECTED device reports that source —
+// matched case-insensitively, stored in the device's own spelling —
+// because a pin to a source the glass does not have would either fail
+// at capture or, worse, silently scan the wrong one. Without reported
+// sources the pin is refused: unknown is not "anything goes".
+func (c *Controller) SetProfileSource(idOrProfile, source string) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	id, ok := c.resolveProfile(idOrProfile)
+	if !ok {
+		return fmt.Errorf("app: unknown profile %q", idOrProfile)
+	}
+	p := c.prof[id]
+	src := strings.TrimSpace(source)
+	if src == "" || strings.EqualFold(src, "auto") {
+		p.Source = nil
+		c.persistIfPanel(id)
+		c.notify()
+		return nil
+	}
+	caps, have := c.scannerCapsLocked()
+	if !have || len(caps.Sources) == 0 {
+		return fmt.Errorf("app: the scanner does not report its sources")
+	}
+	for _, s := range caps.Sources {
+		if strings.EqualFold(strings.TrimSpace(s), src) {
+			v := s // device spelling
+			p.Source = &v
+			c.persistIfPanel(id)
+			c.notify()
+			return nil
+		}
+	}
+	return fmt.Errorf("app: scanner has no source %q", src)
 }

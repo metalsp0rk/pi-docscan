@@ -85,6 +85,7 @@ type Profile struct {
 	OCR            *OCRMode
 	OCRLanguage    *string
 	SkipBlankPages *bool
+	Source         *string  // pinned scan source (issue #75); nil = chosen per intent
 	WidthMm        *float64 // photo only; set together
 	HeightMm       *float64 // photo only; set together
 }
@@ -188,6 +189,7 @@ type rawProfile struct {
 	OCR            *string  `yaml:"ocr"`
 	OCRLanguage    *string  `yaml:"ocr_language"`
 	SkipBlankPages *bool    `yaml:"skip_blank_pages"`
+	Source         *string  `yaml:"source"`
 	WidthMm        *float64 `yaml:"width_mm"`
 	HeightMm       *float64 `yaml:"height_mm"`
 }

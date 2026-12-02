@@ -135,6 +135,7 @@ state:
 				Modes:       []string{"color", "gray"},
 				Resolutions: []int{100, 300, 1200},
 				PageSizes:   []string{"letter", "a4"},
+				Sources:     []string{"Flatbed", "ADF"},
 			}}}
 		},
 		Now: time.Now,

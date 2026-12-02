@@ -24,24 +24,36 @@ func flatbedSource(caps *Capabilities) string {
 	return ""
 }
 
-// sourceFor selects the scan image source for a request. Hardware duplex is
-// used only for both-sides requests.
-func sourceFor(req ScanRequest, caps *Capabilities) string {
+// sourceFor selects the scan image source for a request. A profile-pinned
+// source (issue #75) wins when the device actually offers it — matched
+// case-insensitively, replayed in the device's own spelling — and is an
+// honest error when it does not: a pin that quietly fell back to the
+// flatbed would scan the wrong glass. Otherwise the panel-intent matrix
+// decides, and hardware duplex is used only for both-sides requests.
+func sourceFor(req ScanRequest, caps *Capabilities) (string, error) {
+	if pin := strings.ToLower(strings.TrimSpace(req.Source)); pin != "" {
+		for _, s := range caps.Sources {
+			if strings.ToLower(strings.TrimSpace(s)) == pin {
+				return s, nil
+			}
+		}
+		return "", fmt.Errorf("scan: scanner %s has no source %q", caps.Device, req.Source)
+	}
 	if req.Side == BothSides && caps.Duplex && caps.DuplexSource != "" {
-		return caps.DuplexSource
+		return caps.DuplexSource, nil
 	}
 	if req.Side == BothSides && caps.Feeder && caps.FeederSource != "" {
-		return caps.FeederSource
+		return caps.FeederSource, nil
 	}
 	if req.Side == OneSide && req.Pages == WholeStack && caps.Feeder && caps.FeederSource != "" {
-		return caps.FeederSource
+		return caps.FeederSource, nil
 	}
 	// Prefer flatbed (unless Whole stack with a feeder). Feeder-only device
 	// falls through to the feeder; nothing else means the backend default.
 	if name := flatbedSource(caps); name != "" {
-		return name
+		return name, nil
 	}
-	return caps.FeederSource
+	return caps.FeederSource, nil
 }
 
 // pageSizeOptionNames are the profile names the backend may accept via a
@@ -66,7 +78,10 @@ func (c *Capture) BuildArgs(req ScanRequest, caps *Capabilities, geom Geometry) 
 		"--resolution=" + strconv.Itoa(res),
 		"--format=png",
 	}
-	src := sourceFor(req, caps)
+	src, err := sourceFor(req, caps)
+	if err != nil {
+		return nil, err
+	}
 	if src != "" {
 		args = append(args, "--source="+src)
 	}

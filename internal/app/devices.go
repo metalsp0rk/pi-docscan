@@ -82,9 +82,11 @@ type CaptureChoices struct {
 	Sizes                 []string
 	Modes                 []string
 	Resolutions           []int
+	Sources               []string // device source names; empty = auto only
 	SizesFromDevice       bool
 	ModesFromDevice       bool
 	ResolutionsFromDevice bool
+	SourcesFromDevice     bool
 }
 
 // ProfileFieldOptions computes the Capture tab's dropdown options from
@@ -124,6 +126,12 @@ func (c *Controller) profileFieldOptionsLocked(prof *config.Profile) CaptureChoi
 			inter = append(inter, prof.Mode)
 		}
 		ch.Modes, ch.ModesFromDevice = inter, true
+	}
+	if len(caps.Sources) > 0 {
+		// Source names are the device's own vocabulary (issue #75);
+		// the view prepends the "Auto" choice.
+		ch.Sources = append([]string(nil), caps.Sources...)
+		ch.SourcesFromDevice = true
 	}
 	if len(caps.Resolutions) > 0 {
 		// Device resolutions are the offer verbatim (ascending): the

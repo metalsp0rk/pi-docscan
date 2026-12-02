@@ -39,6 +39,7 @@ type ScanRequest struct {
 	Resolution       int    // 200|300|600
 	ADFReversesStack bool
 	SkipBlankPages   bool
+	Source           string        // profile-pinned source (issue #75); "" = the matrix below
 	Timeout          time.Duration // single invocation; default 120s
 }
 

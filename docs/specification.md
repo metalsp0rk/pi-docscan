@@ -168,7 +168,9 @@ offer 1200; the profile's own values always stay offered. Where
 capabilities are unknown the config short lists stand, and the card
 says so in one line. Apply is the same gate the old editor used: values
 the panel has no words or geometry for are refused whatever the driver
-claims. Update lives on Profiles.
+claims. A **Source** dropdown appears when the device reports its
+sources: "Auto" (the matrix) or one of the device's own names — the
+pin the driver enforces (§ Scanner). Update lives on Profiles.
 
 **Device.** The connected scanner's name (or "None") with an honest
 status: **Ready**, **Not ready**, or **Error**. "None" is never
@@ -289,6 +291,15 @@ Parsing must tolerate backends that spell the same idea differently (`ADF Duplex
 | Both sides | Hardware duplex | One invocation with the duplex source or option. Trust the device's page order. Do not interleave again. |
 | Both sides | Feeder, no duplex | Scan all fronts. Prompt to turn the stack over, same order. Scan all backs. Interleave front i with back i. |
 | Both sides | Flatbed only | For each sheet: front, prompt to turn that sheet over, back. Then the next sheet, if Whole stack. |
+
+A profile may **pin the source** (issue #75): `source: "Flatbed"` (or
+any name the device reports, learned from the Capture tab). A pin
+replaces the matrix above for the first pass, matched case-insensitively
+and replayed in the device's own spelling; a pin the connected device
+does not report is an honest failure at scan start — never a silent
+fallback to the flatbed, because scanning the wrong glass loses the
+page a person meant to feed. `"auto"`, empty, or absent keeps the
+matrix. Duplex second passes follow the duplex rules unchanged.
 
 ADF stack reversal is device-specific. `scanner.adf_reverses_stack` defaults to false. When true, the second pass is reversed before interleave. The prompt text does not change. Getting this wrong pairs the wrong sides, so it is a scanner setting, not a guess the driver makes from the brand name.
 
@@ -479,6 +490,7 @@ profiles:
     page_size: letter
     mode: gray
     resolution: 300
+    # source: Flatbed   # optional pin (issue #75); "auto"/absent = the matrix decides
   - name: Receipt
     page_size: receipt
     mode: gray
