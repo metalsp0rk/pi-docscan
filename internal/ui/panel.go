@@ -122,6 +122,16 @@ func (a *App) Quit() {
 	}
 }
 
+// invalidate wakes the window if one is attached. Async completions use
+// this instead of a.wake() directly: harnesses render without a window,
+// and a nil func there must be a no-op, not a panic on another
+// goroutine (learned the hard way on the Device tab).
+func (a *App) invalidate() {
+	if a.wake != nil {
+		a.wake()
+	}
+}
+
 func (a *App) tick(done <-chan struct{}) {
 	t := time.NewTicker(200 * time.Millisecond)
 	defer t.Stop()

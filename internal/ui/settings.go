@@ -2,6 +2,7 @@ package ui
 
 import (
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -14,28 +15,118 @@ import (
 )
 
 // Settings: the gear, not a fifth scan-path mode (spec § The panel →
-// Settings). It edits choices among things that already exist; creating
-// destinations, profiles, or passwords stays YAML in v1.
+// Settings). Four tabs (issue #58): Device, Pipeline, Destinations,
+// Profiles. Back in the header always leaves Settings; a sub-menu's Back
+// returns to its tab.
+
+const (
+	tabDevice = iota
+	tabPipeline
+	tabDestinations
+	tabProfiles
+)
+
+var tabNames = []string{"Device", "Pipeline", "Destinations", "Profiles"}
 
 type settingsState struct {
-	list     widget.List
-	back     widget.Clickable
-	rescan   widget.Clickable
+	list widget.List
+	back widget.Clickable
+
+	// Tab bar: one row of four fixed-width cells (design standards:
+	// chipGrid, the same control everywhere).
+	tab  int
+	tabs chipBar
+
+	device   deviceTabState
+	pipeline pipelineTabState
 	dests    settingsDestState
 	profiles settingsProfileState
-	queue    queueListState
 }
 
-// settingsProfileState is the profile editor: which existing profile is
-// open, plus the control state.
+// --- tab state -------------------------------------------------------------
+
+// deviceTabState: connected scanner + status up top, the device list to
+// tap-select, three honest maintenance buttons at the bottom. Async
+// actions follow the destination-test pattern: one busy flag per action
+// (muted AND drained while running), one sentence of result.
+type deviceTabState struct {
+	mu                     sync.Mutex
+	retry, rescan, restart widget.Clickable
+	rows                   map[string]*widget.Clickable
+	busy                   map[string]bool
+	line                   string
+}
+
+func (d *deviceTabState) clickFor(name string) *widget.Clickable {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.rows == nil {
+		d.rows = map[string]*widget.Clickable{}
+	}
+	c := d.rows[name]
+	if c == nil {
+		c = &widget.Clickable{}
+		d.rows[name] = c
+	}
+	return c
+}
+
+func (d *deviceTabState) isBusy(key string) bool {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.busy[key]
+}
+
+func (d *deviceTabState) setBusy(key string, v bool) {
+	d.mu.Lock()
+	if d.busy == nil {
+		d.busy = map[string]bool{}
+	}
+	d.busy[key] = v
+	d.mu.Unlock()
+}
+
+func (d *deviceTabState) setLine(s string) {
+	d.mu.Lock()
+	d.line = s
+	d.mu.Unlock()
+}
+
+func (d *deviceTabState) getLine() string {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.line
+}
+
+// pipelineTabState: three stage rows (tap = on/off toggle), each with an
+// Options button; optsFor names the open sub-menu ("" = none). Edits
+// target the ACTIVE profile (issue #58).
+type pipelineTabState struct {
+	deskew, sharpen, text             widget.Clickable
+	optsDeskew, optsSharpen, optsText widget.Clickable
+	backFromOpts                      widget.Clickable
+	modeBars                          [1]chipBar
+	optsFor                           string
+}
+
+// settingsProfileState: the scrollable list (tap = select), the four
+// buttons, the delete confirmation, one result sentence, and the
+// size/mode/resolution editor for the selected profile. All keys are
+// profile IDs (issue #58: names are display-only).
 type settingsProfileState struct {
-	editing string
-	deskew  widget.Clickable
-	sharpen widget.Clickable
-	text    widget.Clickable
-	// One chipBar per grid row (design standards: fixed 3-wide cells,
-	// shared with the Ready page-size block via chipGrid).
-	nameBars [2]chipBar // up to 6 profiles
+	selected   string
+	rows       []widget.Clickable
+	newOne     widget.Clickable
+	deleteBtn  widget.Clickable
+	apply      widget.Clickable
+	update     widget.Clickable
+	confirmYes widget.Clickable
+	confirmNo  widget.Clickable
+	confirming bool
+	note       string
+	noteBad    bool
+
+	// Editor grids (design standards: fixed 3-wide cells via chipGrid).
 	sizeBars [3]chipBar // up to 9 short-list sizes
 	modeBars [1]chipBar
 	resBars  [1]chipBar
@@ -52,12 +143,32 @@ type settingsDestState struct {
 }
 
 type settingsDestCells struct {
-	makeDefault, test widget.Clickable
+	use, makeDefault, test widget.Clickable
 }
 
-// queueListState carries the shared queue list (Ready badge sheet and the
-// Settings section). Rows are SQLite-backed, so they are cached briefly
-// against per-frame refresh.
+func (s *settingsDestState) init() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.lines == nil {
+		s.lines = map[string]string{}
+		s.busy = map[string]bool{}
+	}
+}
+
+func (s *settingsDestState) isBusy(name string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.busy[name]
+}
+
+func (s *settingsDestState) setBusy(name string, v bool) {
+	s.mu.Lock()
+	s.busy[name] = v
+	s.mu.Unlock()
+}
+
+// queueListState carries the shared queue list (Ready badge sheet). Rows
+// are SQLite-backed, so they are cached briefly against per-frame refresh.
 type queueListState struct {
 	rows   []app.QueueRow
 	cached time.Time
@@ -69,12 +180,15 @@ type queueRowClicks struct {
 	retry, discard widget.Clickable
 }
 
-// layoutSettings renders the Settings screen as one scrolling column.
+// --- screen ------------------------------------------------------------------
+
+// layoutSettings renders the Settings screen: header, tab bar, and one
+// scrolling column carrying the active tab's cards.
 func (a *App) layoutSettings(th *material.Theme, st *panelState, gtx layout.Context, snap app.Snapshot) {
 	sst := &st.settings
 	sst.dests.init()
 	layout.UniformInset(pad).Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-		flex := layout.Flex{Axis: layout.Vertical, Spacing: layout.SpaceBetween}
+		flex := layout.Flex{Axis: layout.Vertical, Spacing: layout.SpaceEvenly}
 		flex.Layout(gtx,
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				row := layout.Flex{Axis: layout.Horizontal, Spacing: layout.SpaceBetween}
@@ -90,6 +204,13 @@ func (a *App) layoutSettings(th *material.Theme, st *panelState, gtx layout.Cont
 				)
 				return d
 			}),
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				d, i := sst.tabs.layout(th, gtx, tabNames, tabNames[sst.tab])
+				if i >= 0 {
+					sst.tab = i
+				}
+				return d
+			}),
 			layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
 				return a.settingsScroll(th, st, gtx)
 			}),
@@ -98,84 +219,320 @@ func (a *App) layoutSettings(th *material.Theme, st *panelState, gtx layout.Cont
 	})
 }
 
-func (s *settingsDestState) init() {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.lines == nil {
-		s.lines = map[string]string{}
-		s.busy = map[string]bool{}
+// tabCards builds the active tab's cards as closures over this frame.
+func (a *App) tabCards(th *material.Theme, st *panelState) []layout.Widget {
+	switch st.settings.tab {
+	case tabDevice:
+		return []layout.Widget{
+			func(gtx layout.Context) layout.Dimensions { return a.deviceStatusCard(th, gtx) },
+			func(gtx layout.Context) layout.Dimensions { return a.deviceListCard(th, st, gtx) },
+			func(gtx layout.Context) layout.Dimensions { return a.deviceMaintenanceCard(th, st, gtx) },
+		}
+	case tabPipeline:
+		if st.settings.pipeline.optsFor != "" {
+			return []layout.Widget{func(gtx layout.Context) layout.Dimensions {
+				return a.pipelineOptionsCard(th, st, gtx)
+			}}
+		}
+		return []layout.Widget{func(gtx layout.Context) layout.Dimensions {
+			return a.pipelineStagesCard(th, st, gtx)
+		}}
+	case tabDestinations:
+		return []layout.Widget{func(gtx layout.Context) layout.Dimensions {
+			return a.destinationsCard(th, st, gtx)
+		}}
+	default:
+		return []layout.Widget{
+			func(gtx layout.Context) layout.Dimensions { return a.profilesListCard(th, st, gtx) },
+			func(gtx layout.Context) layout.Dimensions { return a.profilesEditorCard(th, st, gtx) },
+		}
 	}
 }
 
 func (a *App) settingsScroll(th *material.Theme, st *panelState, gtx layout.Context) layout.Dimensions {
 	sst := &st.settings
-	sections := []settingsSection{sectionScanner, sectionDefaults, sectionProfile, sectionQueue}
+	cards := a.tabCards(th, st)
 	// widget.List hands elements UNBOUNDED constraints (both axes). Any
 	// element that does width math (chipGrid!) must see the viewport
 	// width, not 999972 — that overflow once painted every chip row as
 	// one full-width strip. Capture the bounded width OUTSIDE the list.
 	vpW := gtx.Constraints.Max.X
-	return sst.list.Layout(gtx, len(sections), func(gtx layout.Context, i int) layout.Dimensions {
+	return sst.list.Layout(gtx, len(cards), func(gtx layout.Context, i int) layout.Dimensions {
 		if gtx.Constraints.Max.X <= 0 || gtx.Constraints.Max.X > vpW {
 			gtx.Constraints.Max.X = vpW
 		}
-		return layout.Inset{Top: unit.Dp(6)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-			switch sections[i] {
-			case sectionScanner:
-				return a.settingsScanner(th, sst, gtx)
-			case sectionDefaults:
-				return a.settingsDestinations(th, st, gtx)
-			case sectionProfile:
-				return a.settingsProfileEditor(th, st, gtx)
-			case sectionQueue:
-				return settingsCard(th, gtx, "Queue", func(gtx layout.Context) layout.Dimensions {
-					return a.queueList(th, gtx, &sst.queue)
-				})
-			}
-			return layout.Dimensions{}
-		})
+		return layout.Inset{Top: unit.Dp(6)}.Layout(gtx, cards[i])
 	})
 }
 
-type settingsSection int
+// --- device tab ----------------------------------------------------------------
 
-const (
-	sectionScanner settingsSection = iota
-	sectionDefaults
-	sectionProfile
-	sectionQueue
-)
-
-// --- scanner --------------------------------------------------------------
-
-func (a *App) settingsScanner(th *material.Theme, sst *settingsState, gtx layout.Context) layout.Dimensions {
+func (a *App) deviceStatusCard(th *material.Theme, gtx layout.Context) layout.Dimensions {
 	det := a.ctrl.Scanner()
-	status := det.Name
-	if !det.Available {
-		status = det.Reason
-		if status == "" {
-			status = app.SentenceNoScanner
-		}
+	name := det.Name
+	if !det.Available || name == "" {
+		name = "None"
+	}
+	status := a.ctrl.ScannerStatusLine()
+	col := T.faint
+	switch status {
+	case "Ready":
+		col = T.ok
+	case "Error":
+		col = T.danger
 	}
 	return settingsCard(th, gtx, "Scanner", func(gtx layout.Context) layout.Dimensions {
 		row := layout.Flex{Axis: layout.Horizontal, Spacing: layout.SpaceBetween}
 		d := row.Layout(gtx,
-			layout.Rigid(txt(th, sizeBodySp, T.text, status).Layout),
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				d, clicked := tapButton(th, gtx, &sst.rescan, "Rescan", T.surface, T.text, sizeBodySp)
-				if clicked {
-					_ = a.ctrl.RescanScanner(a.runCtx)
-				}
-				return d
-			}),
+			layout.Rigid(txt(th, sizeTitleSp, T.text, name).Layout),
+			layout.Rigid(txt(th, sizeBodySp, col, status).Layout),
 		)
 		return d
 	})
 }
 
-// --- destinations: defaults and host tests --------------------------------
+func (a *App) deviceListCard(th *material.Theme, st *panelState, gtx layout.Context) layout.Dimensions {
+	devs := a.ctrl.DeviceOptions()
+	d := &st.settings.device
+	return settingsCard(th, gtx, "Tap a device to select it", func(gtx layout.Context) layout.Dimensions {
+		if len(devs) == 0 {
+			return txt(th, sizeBodySp, T.faint, "No devices found.").Layout(gtx)
+		}
+		col := layout.Flex{Axis: layout.Vertical, Spacing: layout.SpaceEvenly}
+		children := make([]layout.FlexChild, 0, len(devs))
+		for _, dev := range devs {
+			dev := dev
+			children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				mark, mcol := "", T.faint
+				switch {
+				case dev.Current:
+					mark, mcol = "connected", T.ok
+				case dev.Configured:
+					mark, mcol = "configured", T.primary
+				}
+				dims, clicked := tapRowPadded(gtx, d.clickFor(dev.Name), func(gtx layout.Context) layout.Dimensions {
+					row := layout.Flex{Axis: layout.Horizontal, Spacing: layout.SpaceBetween}
+					return row.Layout(gtx,
+						layout.Rigid(txt(th, sizeBodySp, T.text, dev.Label).Layout),
+						layout.Rigid(txt(th, sizeSmallSp, mcol, mark).Layout),
+					)
+				})
+				if clicked {
+					d.setLine("")
+					if err := a.ctrl.SelectDevice(a.runCtx, dev.Name); err != nil {
+						d.setLine("That device could not be selected.")
+					}
+				}
+				return dims
+			}))
+		}
+		return col.Layout(gtx, children...)
+	})
+}
 
-func (a *App) settingsDestinations(th *material.Theme, st *panelState, gtx layout.Context) layout.Dimensions {
+func (a *App) deviceMaintenanceCard(th *material.Theme, st *panelState, gtx layout.Context) layout.Dimensions {
+	d := &st.settings.device
+	return settingsCard(th, gtx, "Maintenance", func(gtx layout.Context) layout.Dimensions {
+		col := layout.Flex{Axis: layout.Vertical, Spacing: layout.SpaceEvenly}
+		children := []layout.FlexChild{
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				row := layout.Flex{Axis: layout.Horizontal, Spacing: layout.SpaceEvenly}
+				return row.Layout(gtx,
+					a.deviceButton(th, d, "retry", &d.retry, "Retry", func() {
+						if err := a.ctrl.RetryScanner(a.runCtx); err != nil {
+							d.setLine("The scanner did not answer.")
+						} else {
+							d.setLine("Status: " + a.ctrl.ScannerStatusLine())
+						}
+					}),
+					a.deviceButton(th, d, "rescan", &d.rescan, "Re-scan", func() {
+						if err := a.ctrl.RescanScanner(a.runCtx); err != nil {
+							d.setLine("The scanner did not answer.")
+						} else {
+							d.setLine("Status: " + a.ctrl.ScannerStatusLine())
+						}
+					}),
+					a.deviceButton(th, d, "restart", &d.restart, "Service restart", func() {
+						out, err := a.ctrl.RestartScannerServices(a.runCtx)
+						if err != nil {
+							d.setLine("No services are configured to restart.")
+							return
+						}
+						anyFail := false
+						for _, o := range out {
+							if !o.OK {
+								anyFail = true
+							}
+						}
+						if anyFail {
+							d.setLine("A service restart failed.")
+						} else {
+							d.setLine("Services restarted.")
+						}
+					}),
+				)
+			}),
+		}
+		if line := d.getLine(); line != "" {
+			children = append(children, layout.Rigid(txt(th, sizeSmallSp, T.faint, line).Layout))
+		}
+		return col.Layout(gtx, children...)
+	})
+}
+
+// deviceButton: async action button. Disabled means muted AND drained
+// (design standards): while the action runs the button renders inert and
+// its clicks are consumed.
+func (a *App) deviceButton(th *material.Theme, d *deviceTabState, key string, b *widget.Clickable, label string, run func()) layout.FlexChild {
+	return layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+		return layout.UniformInset(chipPad).Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+			if d.isBusy(key) {
+				return inert(th, gtx, b, key+"ing…", sizeSmallSp)
+			}
+			dims, clicked := tapButton(th, gtx, b, label, T.surface, T.text, sizeSmallSp)
+			if clicked {
+				d.setBusy(key, true)
+				go func() {
+					defer func() { d.setBusy(key, false); a.invalidate() }()
+					run()
+				}()
+			}
+			return dims
+		})
+	})
+}
+
+// --- pipeline tab -----------------------------------------------------------------
+
+func (a *App) pipelineStagesCard(th *material.Theme, st *panelState, gtx layout.Context) layout.Dimensions {
+	pst := &st.settings.pipeline
+	snap := a.ctrl.Snapshot()
+	details := a.ctrl.ProfileDetails()
+	active := snap.Profile
+	var cur app.ProfileDetail
+	for _, d := range details {
+		if d.ID == snap.ProfileID {
+			active, cur = d.Name, d
+		}
+	}
+	return settingsCard(th, gtx, "Editing the profile Ready scans with: "+active, func(gtx layout.Context) layout.Dimensions {
+		col := layout.Flex{Axis: layout.Vertical, Spacing: layout.SpaceEvenly}
+		children := []layout.FlexChild{
+			a.stageRow(th, &pst.deskew, &pst.optsDeskew, "Deskew", cur.Deskew, app.StageDeskew, pst),
+			a.stageRow(th, &pst.sharpen, &pst.optsSharpen, "Sharpen", cur.Sharpen, app.StageSharpen, pst),
+			a.stageRow(th, &pst.text, &pst.optsText, "Text recognition", cur.Text == app.StageOn, app.StageText, pst),
+		}
+		return col.Layout(gtx, children...)
+	})
+}
+
+// stageRow: the row toggles on tap; the Options button beside it opens
+// the sub-menu. Two separate tap zones, never nested (design standards).
+func (a *App) stageRow(th *material.Theme, toggle, opts *widget.Clickable, name string, on bool, stage string, pst *pipelineTabState) layout.FlexChild {
+	return layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+		return layout.UniformInset(chipPad).Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+			row := layout.Flex{Axis: layout.Horizontal, Spacing: layout.SpaceBetween}
+			active := a.ctrl.ActiveProfileID()
+			d := row.Layout(gtx,
+				layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+					dims, clicked := tapRow(gtx, toggle, func(gtx layout.Context) layout.Dimensions {
+						state, col := "off", T.faint
+						if on {
+							state, col = "on", T.ok
+						}
+						r := layout.Flex{Axis: layout.Horizontal, Spacing: layout.SpaceBetween}
+						return r.Layout(gtx,
+							layout.Rigid(txt(th, sizeBodySp, T.text, name).Layout),
+							layout.Rigid(txt(th, sizeBodySp, col, state).Layout),
+						)
+					})
+					if clicked {
+						_ = a.ctrl.ToggleProfileStage(active, stage, !on)
+					}
+					return dims
+				}),
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					return layout.UniformInset(chipPad).Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+						dims, clicked := tapButton(th, gtx, opts, "Options", T.surface, T.text, sizeSmallSp)
+						if clicked {
+							pst.optsFor = stage
+						}
+						return dims
+					})
+				}),
+			)
+			return d
+		})
+	})
+}
+
+// pipelineOptionsCard: the stage's sub-menu. Back returns to the
+// Pipeline tab, never exits Settings (issue #58).
+func (a *App) pipelineOptionsCard(th *material.Theme, st *panelState, gtx layout.Context) layout.Dimensions {
+	pst := &st.settings.pipeline
+	stage := pst.optsFor
+	title := "Options"
+	switch stage {
+	case app.StageDeskew:
+		title = "Deskew options"
+	case app.StageSharpen:
+		title = "Sharpen options"
+	case app.StageText:
+		title = "Text recognition options"
+	}
+	return settingsCard(th, gtx, title, func(gtx layout.Context) layout.Dimensions {
+		col := layout.Flex{Axis: layout.Vertical, Spacing: layout.SpaceEvenly}
+		var children []layout.FlexChild
+		if stage == app.StageText {
+			children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				snap := a.ctrl.Snapshot()
+				cur := "auto"
+				for _, d := range a.ctrl.ProfileDetails() {
+					if d.ID == snap.ProfileID {
+						cur = d.OCRMode
+					}
+				}
+				keys := []string{"auto", "on", "off"}
+				labels := []string{"Auto", "On", "Off"}
+				d, i := chipGrid(th, gtx, pst.modeBars[:], labels, labelForOCR(cur), sizePerRow, false)
+				if i >= 0 {
+					_ = a.ctrl.SetProfileOCRMode(snap.ProfileID, keys[i])
+				}
+				return d
+			}))
+		} else {
+			children = append(children,
+				layout.Rigid(txt(th, sizeBodySp, T.faint, "Nothing else to configure.").Layout),
+				layout.Rigid(txt(th, sizeSmallSp, T.faint, "On and off live on the Pipeline tab.").Layout),
+			)
+		}
+		children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return layout.UniformInset(chipPad).Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				d, clicked := tapButton(th, gtx, &pst.backFromOpts, "Back", T.surface, T.text, sizeBodySp)
+				if clicked {
+					pst.optsFor = ""
+				}
+				return d
+			})
+		}))
+		return col.Layout(gtx, children...)
+	})
+}
+
+func labelForOCR(mode string) string {
+	switch mode {
+	case "on":
+		return "On"
+	case "off":
+		return "Off"
+	default:
+		return "Auto"
+	}
+}
+
+// --- destinations tab ----------------------------------------------------------------
+
+func (a *App) destinationsCard(th *material.Theme, st *panelState, gtx layout.Context) layout.Dimensions {
 	sst := &st.settings.dests
 	details := a.ctrl.DestinationDetails()
 	sst.mu.Lock()
@@ -184,22 +541,40 @@ func (a *App) settingsDestinations(th *material.Theme, st *panelState, gtx layou
 	}
 	sst.mu.Unlock()
 
-	return settingsCard(th, gtx, "Destinations", func(gtx layout.Context) layout.Dimensions {
+	return settingsCard(th, gtx, "Tap a destination to select it", func(gtx layout.Context) layout.Dimensions {
 		col := layout.Flex{Axis: layout.Vertical, Spacing: layout.SpaceEvenly}
 		children := make([]layout.FlexChild, 0, len(details))
 		for i, d := range details {
 			i, d := i, d
 			children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				name := d.Name + " (" + d.Type + ")"
-				if d.IsDefault {
-					name += " — default"
-				}
+				cells := &sst.cells[i]
 				inner := layout.Flex{Axis: layout.Vertical, Spacing: layout.SpaceEvenly}
 				rowChildren := []layout.FlexChild{
-					layout.Rigid(txt(th, sizeBodySp, T.text, name).Layout),
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						name := d.Name + " (" + d.Type + ")"
+						mark, mcol := "", T.faint
+						switch {
+						case d.IsCurrent && d.IsDefault:
+							mark, mcol = "in use · default", T.ok
+						case d.IsCurrent:
+							mark, mcol = "in use", T.ok
+						case d.IsDefault:
+							mark, mcol = "default", T.primary
+						}
+						dims, clicked := tapRowPadded(gtx, &cells.use, func(gtx layout.Context) layout.Dimensions {
+							row := layout.Flex{Axis: layout.Horizontal, Spacing: layout.SpaceBetween}
+							return row.Layout(gtx,
+								layout.Rigid(txt(th, sizeBodySp, T.text, name).Layout),
+								layout.Rigid(txt(th, sizeSmallSp, mcol, mark).Layout),
+							)
+						})
+						if clicked {
+							_ = a.ctrl.SelectDestination(d.Name)
+						}
+						return dims
+					}),
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 						btns := layout.Flex{Axis: layout.Horizontal, Spacing: layout.SpaceEvenly}
-						cells := &sst.cells[i]
 						btnChildren := []layout.FlexChild{}
 						if !d.IsDefault {
 							btnChildren = append(btnChildren, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
@@ -241,25 +616,10 @@ func (a *App) settingsDestinations(th *material.Theme, st *panelState, gtx layou
 				return dims
 			}))
 		}
-		dims := col.Layout(gtx, children...)
-		return dims
+		return col.Layout(gtx, children...)
 	})
 }
 
-func (s *settingsDestState) isBusy(name string) bool {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.busy[name]
-}
-
-func (s *settingsDestState) setBusy(name string, v bool) {
-	s.mu.Lock()
-	s.busy[name] = v
-	s.mu.Unlock()
-}
-
-// runDestTest answers "does the host respond" (spec § Settings). Exactly
-// one sentence on screen either way; the real cause belongs in logs.
 func (a *App) runDestTest(sst *settingsDestState, name string) {
 	err := a.ctrl.TestDestination(a.runCtx, name)
 	line := "The host answers."
@@ -270,120 +630,249 @@ func (a *App) runDestTest(sst *settingsDestState, name string) {
 	sst.lines[name] = line
 	sst.busy[name] = false
 	sst.mu.Unlock()
-	a.wake()
+	a.invalidate()
 }
 
-// --- profile editor ---------------------------------------------------------
+// --- profiles tab ----------------------------------------------------------------------
 
-func (a *App) settingsProfileEditor(th *material.Theme, st *panelState, gtx layout.Context) layout.Dimensions {
+func (a *App) profilesListCard(th *material.Theme, st *panelState, gtx layout.Context) layout.Dimensions {
 	pst := &st.settings.profiles
-	details := a.ctrl.ProfileDetails()
-	// pst.editing keys by profile ID (issue #58): names are display-only
-	// and may repeat, so the editor must never resolve by name.
-	if pst.editing == "" || !profileIDE(details, pst.editing) {
-		pst.editing = a.ctrl.Snapshot().ProfileID
+	opts := a.ctrl.ProfileOptions()
+	if pst.selected == "" || !profileOptionIDE(opts, pst.selected) {
+		pst.selected = a.ctrl.Snapshot().ProfileID
 	}
-	names := make([]string, 0, len(details))
-	for _, d := range details {
-		names = append(names, d.Name)
+	for len(pst.rows) < len(opts) {
+		pst.rows = append(pst.rows, widget.Clickable{})
 	}
-	return settingsCard(th, gtx, "Profile", func(gtx layout.Context) layout.Dimensions {
+
+	return settingsCard(th, gtx, "New copies the current settings; Delete asks first", func(gtx layout.Context) layout.Dimensions {
 		col := layout.Flex{Axis: layout.Vertical, Spacing: layout.SpaceEvenly}
-		dims := col.Layout(gtx,
+		var children []layout.FlexChild
+
+		children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			list := layout.Flex{Axis: layout.Vertical, Spacing: layout.SpaceEvenly}
+			rows := make([]layout.FlexChild, 0, len(opts))
+			for i, o := range opts {
+				i, o := i, o
+				rows = append(rows, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					mark, mcol := "", T.faint
+					switch {
+					case o.Active && o.ID == pst.selected:
+						mark, mcol = "selected · active", T.ok
+					case o.Active:
+						mark, mcol = "active", T.ok
+					case o.ID == pst.selected:
+						mark, mcol = "selected", T.primary
+					}
+					suffix := ""
+					if !o.FromYAML {
+						suffix = " (panel)"
+					}
+					dims, clicked := tapRowPadded(gtx, &pst.rows[i], func(gtx layout.Context) layout.Dimensions {
+						row := layout.Flex{Axis: layout.Horizontal, Spacing: layout.SpaceBetween}
+						return row.Layout(gtx,
+							layout.Rigid(txt(th, sizeBodySp, T.text, o.Label+suffix).Layout),
+							layout.Rigid(txt(th, sizeSmallSp, mcol, mark).Layout),
+						)
+					})
+					if clicked {
+						pst.selected = o.ID
+						pst.note = ""
+					}
+					return dims
+				}))
+			}
+			return list.Layout(gtx, rows...)
+		}))
+
+		if pst.confirming {
+			name := "it"
+			for _, o := range opts {
+				if o.ID == pst.selected {
+					name = "“" + o.Label + "”"
+				}
+			}
+			children = append(children,
+				layout.Rigid(txt(th, sizeBodySp, T.danger, "Delete "+name+" for good?").Layout),
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					row := layout.Flex{Axis: layout.Horizontal, Spacing: layout.SpaceEvenly}
+					return row.Layout(gtx,
+						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+							return layout.UniformInset(chipPad).Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+								d, clicked := tapButton(th, gtx, &pst.confirmYes, "Yes, delete", T.danger, T.bg, sizeBodySp)
+								if clicked {
+									err := a.ctrl.DeleteProfile(a.runCtx, pst.selected)
+									pst.confirming = false
+									if err != nil {
+										pst.note, pst.noteBad = deleteSentence(err), true
+									} else {
+										pst.note, pst.noteBad = "Deleted.", false
+										pst.selected = a.ctrl.Snapshot().ProfileID
+									}
+								}
+								return d
+							})
+						}),
+						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+							return layout.UniformInset(chipPad).Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+								d, clicked := tapButton(th, gtx, &pst.confirmNo, "Keep it", T.surface, T.text, sizeBodySp)
+								if clicked {
+									pst.confirming = false
+								}
+								return d
+							})
+						}),
+					)
+				}),
+			)
+		} else {
+			children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				row := layout.Flex{Axis: layout.Horizontal, Spacing: layout.SpaceEvenly}
+				return row.Layout(gtx,
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						return layout.UniformInset(chipPad).Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+							d, clicked := tapButton(th, gtx, &pst.newOne, "New", T.surface, T.text, sizeSmallSp)
+							if clicked {
+								id, err := a.ctrl.NewProfile(a.runCtx)
+								if err != nil {
+									pst.note, pst.noteBad = "Could not create one.", true
+								} else {
+									pst.selected, pst.note, pst.noteBad = id, "Created.", false
+								}
+							}
+							return d
+						})
+					}),
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						return layout.UniformInset(chipPad).Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+							d, clicked := tapButton(th, gtx, &pst.deleteBtn, "Delete", T.surface, T.danger, sizeSmallSp)
+							if clicked {
+								pst.confirming = true
+								pst.note = ""
+							}
+							return d
+						})
+					}),
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						return layout.UniformInset(chipPad).Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+							d, clicked := tapButton(th, gtx, &pst.apply, "Apply", T.surface, T.text, sizeSmallSp)
+							if clicked {
+								if err := a.ctrl.ApplyProfile(pst.selected); err != nil {
+									pst.note, pst.noteBad = "Could not apply it.", true
+								} else {
+									pst.note, pst.noteBad = "Now scanning with it.", false
+								}
+							}
+							return d
+						})
+					}),
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						return layout.UniformInset(chipPad).Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+							d, clicked := tapButton(th, gtx, &pst.update, "Update", T.surface, T.text, sizeSmallSp)
+							if clicked {
+								if err := a.ctrl.UpdateProfile(a.runCtx, pst.selected); err != nil {
+									pst.note, pst.noteBad = "Could not save it.", true
+								} else {
+									pst.note, pst.noteBad = "Saved. It survives restarts.", false
+								}
+							}
+							return d
+						})
+					}),
+				)
+			}))
+		}
+		if pst.note != "" {
+			col := T.faint
+			if pst.noteBad {
+				col = T.danger
+			}
+			children = append(children, layout.Rigid(txt(th, sizeSmallSp, col, pst.note).Layout))
+		}
+		return col.Layout(gtx, children...)
+	})
+}
+
+// profilesEditorCard edits the SELECTED profile's page identity (size,
+// mode, dots). Panel profiles persist every edit; YAML profiles need
+// Update — the card says which, in one line.
+func (a *App) profilesEditorCard(th *material.Theme, st *panelState, gtx layout.Context) layout.Dimensions {
+	pst := &st.settings.profiles
+	var cur app.ProfileDetail
+	fromYAML := true
+	for _, d := range a.ctrl.ProfileDetails() {
+		if d.ID == pst.selected {
+			cur = d
+		}
+	}
+	for _, o := range a.ctrl.ProfileOptions() {
+		if o.ID == pst.selected {
+			fromYAML = o.FromYAML
+		}
+	}
+	if cur.ID == "" {
+		return layout.Dimensions{}
+	}
+	return settingsCard(th, gtx, "Settings of “"+cur.Name+"”", func(gtx layout.Context) layout.Dimensions {
+		col := layout.Flex{Axis: layout.Vertical, Spacing: layout.SpaceEvenly}
+		children := []layout.FlexChild{
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				d, i := chipGrid(th, gtx, pst.nameBars[:], names, nameOf(details, pst.editing), sizePerRow, false)
+				sizeNames := make([]string, len(app.ProfilePageSizes))
+				for k, key := range app.ProfilePageSizes {
+					sizeNames[k] = app.PageSizeLabel(key)
+				}
+				d, i := chipGrid(th, gtx, pst.sizeBars[:], sizeNames, app.PageSizeLabel(cur.PageSize), sizePerRow, false)
 				if i >= 0 {
-					pst.editing = details[i].ID
+					_ = a.ctrl.SetProfileSize(pst.selected, app.ProfilePageSizes[i], cur.Mode, cur.Resolution)
 				}
 				return d
 			}),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return a.profileFields(th, pst, gtx, details)
+				modeNames := make([]string, len(app.ProfileModes))
+				for k, key := range app.ProfileModes {
+					modeNames[k] = app.ModeLabel(key)
+				}
+				d, i := chipGrid(th, gtx, pst.modeBars[:], modeNames, app.ModeLabel(cur.Mode), sizePerRow, false)
+				if i >= 0 {
+					_ = a.ctrl.SetProfileSize(pst.selected, cur.PageSize, app.ProfileModes[i], cur.Resolution)
+				}
+				return d
 			}),
-		)
-		return dims
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				d, i := chipGrid(th, gtx, pst.resBars[:], resChoices(), strconv.Itoa(cur.Resolution), sizePerRow, false)
+				if i >= 0 {
+					_ = a.ctrl.SetProfileSize(pst.selected, cur.PageSize, cur.Mode, app.ProfileResolutions[i])
+				}
+				return d
+			}),
+			layout.Rigid(txt(th, sizeSmallSp, T.faint, editorHint(fromYAML)).Layout),
+		}
+		return col.Layout(gtx, children...)
 	})
 }
 
-func profileIDE(ds []app.ProfileDetail, id string) bool {
-	for _, d := range ds {
-		if d.ID == id {
+func editorHint(fromYAML bool) string {
+	if fromYAML {
+		return "From config. Tap Update to keep these changes."
+	}
+	return "Panel profile: every change here is saved."
+}
+
+// deleteSentence maps the controller's honest errors to panel words.
+func deleteSentence(err error) string {
+	if err != nil && strings.Contains(err.Error(), "last profile") {
+		return "The last profile must stay."
+	}
+	return "Could not delete it."
+}
+
+func profileOptionIDE(opts []app.ProfileOption, id string) bool {
+	for _, o := range opts {
+		if o.ID == id {
 			return true
 		}
 	}
 	return false
-}
-
-// nameOf maps the edited profile's ID back to its display label (the chip
-// grid speaks words, not UUIDs). Duplicate labels pick the first match —
-// a known, accepted trade until renaming/OSK (#59) lands.
-func nameOf(ds []app.ProfileDetail, id string) string {
-	for _, d := range ds {
-		if d.ID == id {
-			return d.Name
-		}
-	}
-	return ""
-}
-
-func (a *App) profileFields(th *material.Theme, pst *settingsProfileState, gtx layout.Context, details []app.ProfileDetail) layout.Dimensions {
-	var cur app.ProfileDetail
-	for _, d := range details {
-		if d.ID == pst.editing {
-			cur = d
-		}
-	}
-	col := layout.Flex{Axis: layout.Vertical, Spacing: layout.SpaceEvenly}
-	children := []layout.FlexChild{
-		stageToggle(th, &pst.deskew, "Deskew", cur.Deskew, func(on bool) {
-			_ = a.ctrl.ToggleProfileStage(pst.editing, app.StageDeskew, on)
-		}),
-		stageToggle(th, &pst.sharpen, "Sharpen", cur.Sharpen, func(on bool) {
-			_ = a.ctrl.ToggleProfileStage(pst.editing, app.StageSharpen, on)
-		}),
-	}
-	if cur.Text == app.StageUnavailable {
-		children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return layout.Center.Layout(gtx, txt(th, sizeBodySp, T.faint, "Text recognition: unavailable (no tesseract)").Layout)
-		}))
-	} else {
-		children = append(children, stageToggle(th, &pst.text, "Text recognition", cur.Text == app.StageOn, func(on bool) {
-			_ = a.ctrl.ToggleProfileStage(pst.editing, app.StageText, on)
-		}))
-	}
-	children = append(children,
-		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			sizeNames := make([]string, len(app.ProfilePageSizes))
-			for k, key := range app.ProfilePageSizes {
-				sizeNames[k] = app.PageSizeLabel(key)
-			}
-			d, i := chipGrid(th, gtx, pst.sizeBars[:], sizeNames, app.PageSizeLabel(cur.PageSize), sizePerRow, false)
-			if i >= 0 {
-				_ = a.ctrl.SetProfileSize(pst.editing, app.ProfilePageSizes[i], cur.Mode, cur.Resolution)
-			}
-			return d
-		}),
-		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			modeNames := make([]string, len(app.ProfileModes))
-			for k, key := range app.ProfileModes {
-				modeNames[k] = app.ModeLabel(key)
-			}
-			d, i := chipGrid(th, gtx, pst.modeBars[:], modeNames, app.ModeLabel(cur.Mode), sizePerRow, false)
-			if i >= 0 {
-				_ = a.ctrl.SetProfileSize(pst.editing, cur.PageSize, app.ProfileModes[i], cur.Resolution)
-			}
-			return d
-		}),
-		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			d, i := chipGrid(th, gtx, pst.resBars[:], resChoices(), strconv.Itoa(cur.Resolution), sizePerRow, false)
-			if i >= 0 {
-				_ = a.ctrl.SetProfileSize(pst.editing, cur.PageSize, cur.Mode, app.ProfileResolutions[i])
-			}
-			return d
-		}),
-	)
-	dims := col.Layout(gtx, children...)
-	return dims
 }
 
 func resChoices() []string {
@@ -394,37 +883,9 @@ func resChoices() []string {
 	return out
 }
 
-// stageToggle is one on/off row; the whole row is the touch target.
-func stageToggle(th *material.Theme, b *widget.Clickable, name string, on bool, set func(bool)) layout.FlexChild {
-	return layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-		// chipPad outside the surface: stacked full-width rows must
-		// read as separate targets, not one connected bar (design
-		// standards). With the 48dp minimum height, the padded cell
-		// still clears the touch floor.
-		return layout.UniformInset(chipPad).Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-			d, clicked := tapRow(gtx, b, func(gtx layout.Context) layout.Dimensions {
-				row := layout.Flex{Axis: layout.Horizontal, Spacing: layout.SpaceBetween}
-				state, col := "off", T.faint
-				if on {
-					state, col = "on", T.ok
-				}
-				d := row.Layout(gtx,
-					layout.Rigid(txt(th, sizeBodySp, T.text, name).Layout),
-					layout.Rigid(txt(th, sizeBodySp, col, state).Layout),
-				)
-				return d
-			})
-			if clicked {
-				set(!on)
-			}
-			return d
-		})
-	})
-}
+// --- queue (Ready badge sheet) -----------------------------------------------------------
 
-// --- queue ------------------------------------------------------------------
-
-// layoutQueueSheet is the Ready queue badge's overlay: the same list, full
+// layoutQueueSheet is the Ready queue badge's overlay: the list, full
 // screen, with Back (spec § Ready: tap = retry or discard).
 func (a *App) layoutQueueSheet(th *material.Theme, st *panelState, gtx layout.Context) {
 	sheet := &st.ready.queueSheet
@@ -531,7 +992,8 @@ func shortDur(d time.Duration) string {
 	}
 }
 
-// settingsCard is a titled surface block.
+// --- shared ----------------------------------------------------------------
+
 func settingsCard(th *material.Theme, gtx layout.Context, title string, body layout.Widget) layout.Dimensions {
 	return panelBlock(gtx, T.surface, func(gtx layout.Context) layout.Dimensions {
 		col := layout.Flex{Axis: layout.Vertical, Spacing: layout.SpaceEvenly}
@@ -541,4 +1003,18 @@ func settingsCard(th *material.Theme, gtx layout.Context, title string, body lay
 		)
 		return dims
 	})
+}
+
+// tapRowPadded is a tapRow with chipPad on all sides: stacked full-width
+// rows must read as separate targets, not one connected bar (design
+// standards). With the 48dp minimum height the padded cell still clears
+// the touch floor.
+func tapRowPadded(gtx layout.Context, b *widget.Clickable, content layout.Widget) (layout.Dimensions, bool) {
+	var clicked bool
+	d := layout.UniformInset(chipPad).Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+		d, c := tapRow(gtx, b, content)
+		clicked = c
+		return d
+	})
+	return d, clicked
 }

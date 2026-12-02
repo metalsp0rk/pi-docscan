@@ -103,6 +103,30 @@ func (c *Controller) ToggleProfileStage(idOrProfile, stage string, on bool) erro
 	return nil
 }
 
+// SetProfileOCRMode sets the text-recognition mode ("auto", "on", "off")
+// on a profile — the options sub-menu of the Pipeline tab (issue #58).
+// The stage TOGGLE stays on/off semantics; this is the honest option it
+// hides behind, now reachable.
+func (c *Controller) SetProfileOCRMode(idOrProfile, mode string) error {
+	switch config.OCRMode(mode) {
+	case config.OCRAuto, config.OCROn, config.OCROff:
+	default:
+		return fmt.Errorf("app: unknown ocr mode %q", mode)
+	}
+	c.mu.Lock()
+	id, ok := c.resolveProfile(idOrProfile)
+	if !ok {
+		c.mu.Unlock()
+		return fmt.Errorf("app: unknown profile %q", idOrProfile)
+	}
+	m := config.OCRMode(mode)
+	c.prof[id].OCR = &m
+	c.persistIfPanel(id)
+	c.mu.Unlock()
+	c.notify()
+	return nil
+}
+
 // SetProfileSize picks a named page size for an existing profile; mode and
 // resolution take values from short lists (200, 300, 600) — never free
 // numeric entry (spec § Settings).

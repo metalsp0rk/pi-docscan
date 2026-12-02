@@ -18,6 +18,7 @@ import (
 type ProfileDetail struct {
 	ID         string // stable key (issue #58)
 	Name       string // display name
+	OCRMode    string // resolved: "auto" | "on" | "off" (Pipeline submenu)
 	PageSize   string
 	Mode       string
 	Resolution int
@@ -156,10 +157,12 @@ func (c *Controller) ProfileDetails() []ProfileDetail {
 			Deskew:     c.flagOr(p.Deskew, c.cfg.Pipeline.Deskew),
 			Sharpen:    c.flagOr(p.Sharpen, c.cfg.Pipeline.Sharpen),
 		}
+		mode := c.modeOr(p.OCR, c.cfg.Pipeline.OCR)
+		d.OCRMode = string(mode)
 		if !c.ocrAvailable() {
 			d.Text = StageUnavailable
 		} else {
-			switch c.modeOr(p.OCR, c.cfg.Pipeline.OCR) {
+			switch mode {
 			case config.OCROn:
 				d.Text = StageOn
 			case config.OCROff:
