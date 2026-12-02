@@ -196,11 +196,16 @@ the host respond" (required for paperless and SFTP; a path has no host
 to answer); **Make default** sets what a fresh boot pre-selects.
 
 **Profiles.** A scrollable list (tap selects; the active profile is
-marked) with **New**, **Delete**, **Apply**, **Update**. New copies the
-current settings into a panel profile; Delete asks for confirmation
-first, and a deleted YAML profile stays deleted via a tombstone; Apply
-activates the selection; Update saves the current settings into it so
-they survive restart. Below the list, the selected profile's page size,
+marked) with **New**, **Rename**, **Delete**, **Apply**, **Update**. New
+opens the **on-screen keyboard** (issue #59 — the appliance has no
+physical one): tap in a name, ✓ creates the panel profile copying the
+current settings, ✕ creates nothing; names are trimmed and capped at 40
+runes and may repeat (IDs are the keys). **Rename** re-opens the
+keyboard prefilled with the current name and renames in place; a YAML
+profile keeps the rename for the session until Update. Delete asks for
+confirmation first, and a deleted YAML profile stays deleted via a
+tombstone; Apply activates the selection; Update saves the current
+settings into it so they survive restart. Below the list, the selected profile's page size,
 mode, and resolution come from a fixed-width 3-wide chip grid
 (200, 300, 600 — never a free numeric field).
 The device object behind the Device and Capture tabs holds, per
@@ -217,10 +222,10 @@ the session until Update. The last profile cannot be deleted.
 The queue lives on Ready (badge → sheet with retry/discard), not in
 Settings.
 
-Creating a destination or a password stays a YAML change. A new profile
-name is typed only once the on-screen keyboard (#59) exists; until then
-New generates a 24-character random display name. The keyboard must not
-leak back onto Ready, Working, or Check.
+Creating a destination or a password stays a YAML change. Profile names
+are typed on the on-screen keyboard (§ Settings → Profiles: New and
+Rename); it belongs to Settings and must never leak onto Ready,
+Working, or Check.
 
 ## How a scan runs
 

@@ -115,10 +115,13 @@ func TestSettingsProfilesNewApplyUpdateDelete(t *testing.T) {
 	pst := &h.st.settings.profiles
 	start := len(h.ctrl.ProfileOptions())
 
-	// New: a panel profile appears, copied from the active one, and is
-	// selected for the other buttons.
+	// New opens the on-screen keyboard (#59); the profile is created
+	// AT ✓ — copied from the active one — and selected for the rest.
 	pst.newOne.Click()
 	h.render()
+	h.render()
+	typeKeys(t, h, "⇧", "s", "c", "a", "n")
+	h.st.settings.kbd.done.Click()
 	h.render()
 	if got := len(h.ctrl.ProfileOptions()); got != start+1 {
 		t.Fatalf("New made %d profiles (started %d)", got, start)
@@ -127,7 +130,7 @@ func TestSettingsProfilesNewApplyUpdateDelete(t *testing.T) {
 		t.Fatalf("note = %q", pst.note)
 	}
 	panelID := pst.selected
-	if n := detailIDUI(h.ctrl, pst.selected).Name; len(n) != 24 {
+	if n := detailIDUI(h.ctrl, pst.selected).Name; n != "Scan" {
 		t.Fatalf("OSK-era random name %q is %d chars, want 24", n, len(n))
 	}
 
@@ -611,5 +614,121 @@ func TestCaptureTabSourcePin(t *testing.T) {
 		if d.Name == "Letter" && d.Source != "" {
 			t.Fatalf("Auto must clear the pin, got %q", d.Source)
 		}
+	}
+}
+
+// --- on-screen keyboard (issue #59) ---
+
+func openKeyboard(t *testing.T, h *harness) {
+	t.Helper()
+	openSettings(t, h)
+	h.st.settings.tab = tabProfiles
+	h.render()
+	h.render()
+	h.st.settings.profiles.newOne.Click()
+	h.render() // consumes the tap
+	h.render() // keyboard lays out
+	if !h.st.settings.kbd.open {
+		t.Fatal("New must open the keyboard")
+	}
+}
+
+func typeKeys(t *testing.T, h *harness, labels ...string) {
+	t.Helper()
+	k := &h.st.settings.kbd
+	for _, l := range labels {
+		b := k.keyClick(l)
+		if b == nil {
+			t.Fatalf("no key %q", l)
+		}
+		b.Click()
+		h.render()
+	}
+}
+
+func TestKeyboardCreatesNamedProfile(t *testing.T) {
+	h := newHarness(t)
+	before := len(h.ctrl.Snapshot().Profiles)
+	openKeyboard(t, h)
+
+	// "⇧" then letters: shift applies to the next letter only.
+	typeKeys(t, h, "⇧", "m", "y", "space", "f", "a", "x")
+	if got := h.st.settings.kbd.value; got != "My fax" {
+		t.Fatalf("typed value = %q, want %q", got, "My fax")
+	}
+	h.st.settings.kbd.done.Click()
+	h.render()
+	if h.st.settings.kbd.open {
+		t.Fatal("✓ must close the keyboard")
+	}
+	h.waitFor("profile named", func(s app.Snapshot) bool { return len(s.Profiles) == before+1 })
+	var found bool
+	for _, label := range h.ctrl.Snapshot().Profiles {
+		if label == "My fax" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("typed name must become the label: %v", h.ctrl.Snapshot().Profiles)
+	}
+}
+
+func TestKeyboardCancelCreatesNothing(t *testing.T) {
+	h := newHarness(t)
+	before := len(h.ctrl.Snapshot().Profiles)
+	openKeyboard(t, h)
+	typeKeys(t, h, "a", "b", "c")
+	h.st.settings.kbd.cancel.Click()
+	h.render()
+	if h.st.settings.kbd.open {
+		t.Fatal("✕ must close the keyboard")
+	}
+	if got := len(h.ctrl.Snapshot().Profiles); got != before {
+		t.Fatalf("✕ must create nothing: %d -> %d profiles", before, got)
+	}
+	if h.st.settings.profiles.note == "Created." {
+		t.Fatal("cancel must leave no created-note")
+	}
+}
+
+// Rename seeds the current name; Clear + retyping renames in place
+// (the ID rides along — the active selection never changes).
+func TestKeyboardRename(t *testing.T) {
+	h := newHarness(t)
+	openSettings(t, h)
+	h.st.settings.tab = tabProfiles
+	h.render()
+	h.render()
+	pst := &h.st.settings.profiles
+	// Select the second profile (rows exist after layout).
+	if len(pst.rows) < 2 {
+		t.Fatalf("rows = %d", len(pst.rows))
+	}
+	pst.rows[1].Click()
+	h.render()
+	beforeID := pst.selected
+
+	pst.renameBtn.Click()
+	h.render()
+	h.render()
+	k := &h.st.settings.kbd
+	if !k.open || k.value == "" {
+		t.Fatalf("Rename must open the keyboard prefilled, open=%v value=%q", k.open, k.value)
+	}
+	typeKeys(t, h, "Clear")
+	typeKeys(t, h, "⇧", "w", "e", "e", "k", "l", "y")
+	k.done.Click()
+	h.render()
+	if pst.selected != beforeID {
+		t.Fatal("rename must not move the selection/ID")
+	}
+	var found bool
+	for _, label := range h.ctrl.Snapshot().Profiles {
+		if label == "Weekly" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("renamed label missing: %v", h.ctrl.Snapshot().Profiles)
 	}
 }

@@ -203,3 +203,30 @@ func TestProfileFieldOptionsSources(t *testing.T) {
 		t.Fatalf("device sources must be offered verbatim: %+v", ch)
 	}
 }
+
+// Issue #59: the on-screen keyboard's door.
+func TestNewProfileNamedTrimsAndRejects(t *testing.T) {
+	c := newViewController(t, twoProfilesYAML)
+	id, err := c.NewProfileNamed(t.Context(), "  My   Fax  ")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if id == "" {
+		t.Fatal("no id")
+	}
+	var found bool
+	for _, label := range c.Snapshot().Profiles {
+		if label == "My Fax" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("trimmed name must be the label: %v", c.Snapshot().Profiles)
+	}
+	if _, err := c.NewProfileNamed(t.Context(), "   "); err == nil {
+		t.Fatal("empty name must be refused")
+	}
+	if _, err := c.NewProfileNamed(t.Context(), "x­x­x­xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"); err == nil {
+		t.Fatal("over-long name must be refused")
+	}
+}
