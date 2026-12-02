@@ -14,6 +14,11 @@ const (
 	pad   unit.Dp = 12
 	scanW unit.Dp = 260 // Scan is "larger than 64" by a wide margin
 
+	// chipPad is the breathing room on all sides of every discrete tap
+	// surface (chips, picker rows): adjacent targets must read as
+	// separate, never as one connected bar (design standards).
+	chipPad unit.Dp = 2
+
 	// sizePerRow/sizeRowsMax bound the page-size chip block: a tidy 3×2
 	// grid fits the 800×480 panel beside the action column (issue #52,
 	// grid shape per the owner's walk-through). Cells are grid-wide even
@@ -375,16 +380,20 @@ func (a *App) layoutPicker(th *material.Theme, gtx layout.Context, ps *pickerSta
 		for i, name := range items {
 			i, name := i, name
 			children = append(children, layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-				bg, fg := T.surface, T.text
-				if name == current {
-					bg, fg = T.primary, T.onPrimary
-				}
-				d, clicked := tapButton(th, gtx, ps.items[i], name, bg, fg, sizeTitleSp)
-				if clicked {
-					choose(name)
-					back()
-				}
-				return d
+				// chipPad on all sides: picker rows read as separate
+				// targets, matching the Ready chips (design standards).
+				return layout.UniformInset(chipPad).Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+					bg, fg := T.surface, T.text
+					if name == current {
+						bg, fg = T.primary, T.onPrimary
+					}
+					d, clicked := tapButton(th, gtx, ps.items[i], name, bg, fg, sizeTitleSp)
+					if clicked {
+						choose(name)
+						back()
+					}
+					return d
+				})
 			}))
 		}
 		dims := flex.Layout(gtx, children...)
