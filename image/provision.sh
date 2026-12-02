@@ -50,7 +50,11 @@ for g in video input render scanner "$SEAT_GROUP"; do
 done
 
 # --- accounts and paths (spec § Accounts and paths) -------------------------
-install -d -o docscan -g docscan -m 0700 /var/spool/docscan /var/lib/docscan
+# mkdir then CHOWN explicitly: `install -d -o x` on an EXISTING directory
+# does not re-own it, and an idempotent re-run must repair ownership,
+# not merely tolerate it.
+install -d -m 0700 /var/spool/docscan /var/lib/docscan
+chown docscan:docscan /var/spool/docscan /var/lib/docscan
 install -d -m 0755 /etc/docscan
 install -d -m 0755 /usr/share/docscan/fonts
 
@@ -67,6 +71,10 @@ if [ ! -f /etc/docscan/environment ]; then
 	install -m 0600 -o docscan -g docscan /dev/null /etc/docscan/environment
 	say "created empty /etc/docscan/environment (0600 docscan)"
 fi
+# Metadata self-heal (contents are NEVER touched here): the spec fixes
+# these modes/owners, so every provisioning run re-asserts them.
+chown docscan:docscan /etc/docscan/environment; chmod 0600 /etc/docscan/environment
+[ -f /etc/docscan/config.yaml ] && { chown root:docscan /etc/docscan/config.yaml; chmod 0640 /etc/docscan/config.yaml; }
 
 # SFTP host keys file: exists empty so first use is a write, not a create.
 [ -f /etc/ssh/ssh_known_hosts ] || true

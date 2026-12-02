@@ -32,13 +32,15 @@ const (
 	exitInterrupt = 4 // SIGTERM/Ctrl-C mid-run
 )
 
-// onceTimeout bounds the whole headless run: a wedged job must exit with
-// a code, not hang forever.
+// onceTimeout bounds the whole headless run by default: a wedged job
+// must exit with a code, not hang forever. --once-timeout overrides it
+// (emulated pipelines legitimately outrun a real-hardware bound).
 const onceTimeout = 10 * time.Minute
 
 type onceOptions struct {
 	Profile string
 	Dest    string
+	Timeout time.Duration // 0 = onceTimeout
 	Logf    func(level, msg string)
 }
 
@@ -131,7 +133,11 @@ func buildFixturePNG() ([]byte, error) {
 // runOnce drives the controller exactly like a person would: choose, Scan,
 // Send — then maps the stored job state onto an exit code.
 func runOnce(ctx context.Context, ctrl *app.Controller, store *jobs.Store, o onceOptions) int {
-	ctx, cancel := context.WithTimeout(ctx, onceTimeout)
+	d := onceTimeout
+	if o.Timeout > 0 {
+		d = o.Timeout
+	}
+	ctx, cancel := context.WithTimeout(ctx, d)
 	defer cancel()
 
 	if o.Profile != "" {
