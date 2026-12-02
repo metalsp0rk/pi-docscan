@@ -505,18 +505,50 @@ func TestScanFlowViaClicks(t *testing.T) {
 }
 
 // TestPageSizeSwitchViaChips: page sizes are chips on Ready (issue #52);
-// one tap on a size selects the profile carrying it, no picker step.
-func TestPageSizeSwitchViaChips(t *testing.T) {
+// The Profile dropdown (issue #67) replaces the page-size chips: open
+// the popup, tap a profile (pending highlight only), confirm with ✓.
+func TestProfileSwitchViaDropdown(t *testing.T) {
 	h := newHarness(t)
 	h.waitFor("Ready", func(s app.Snapshot) bool { return s.Screen == app.ScreenReady })
-	h.render() // lays out the chip rows
+	h.render()
 	if got := h.ctrl.Snapshot().Profile; got != "Letter" {
 		t.Fatalf("initial profile = %q, want Letter", got)
 	}
-	h.st.ready.sizeRows[0].clicks[1].Click() // the Receipt chip (letter, receipt)
+	h.st.ready.profPick.Click()
+	h.render() // the frame that consumed the tap
+	if !h.st.ready.profDD.open {
+		t.Fatal("the profile button must open the dropdown")
+	}
+	h.render()                        // popup lays out its rows
+	h.st.ready.profDD.rows[1].Click() // Receipt
+	h.render()
+	if h.ctrl.Snapshot().Profile != "Letter" {
+		t.Fatal("a tap must NOT apply: selection is pending until ✓")
+	}
+	h.st.ready.profDD.confirm.Click()
+	h.render()
 	h.waitFor("profile", func(s app.Snapshot) bool { return s.Profile == "Receipt" })
-	if s := h.ctrl.Snapshot(); s.Profile != "Receipt" {
-		t.Fatalf("profile = %q after chip tap", s.Profile)
+	if h.st.ready.profDD.open {
+		t.Fatal("✓ must close the popup")
+	}
+}
+
+// ✕ keeps what was set before the popup opened (owner spec).
+func TestProfileDropdownCancelKeepsPrevious(t *testing.T) {
+	h := newHarness(t)
+	h.waitFor("Ready", func(s app.Snapshot) bool { return s.Screen == app.ScreenReady })
+	h.render()
+	h.st.ready.profPick.Click()
+	h.render() // consume
+	h.render() // popup lays out
+	h.render()
+	h.st.ready.profDD.cancel.Click()
+	h.render()
+	if h.st.ready.profDD.open {
+		t.Fatal("✕ must close the popup")
+	}
+	if got := h.ctrl.Snapshot().Profile; got != "Letter" {
+		t.Fatalf("cancel must keep the previous choice, profile = %q", got)
 	}
 }
 

@@ -4,7 +4,6 @@ import (
 	"context"
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 	"time"
 
@@ -12,7 +11,8 @@ import (
 	"github.com/metalsp0rk/pi-docscan/internal/jobs"
 )
 
-// Views for issue #52: the Ready page-size chips.
+// Views for issue #52/#67: profile plumbing behind the panel — the size
+// short-list stays validated, the Ready chips became the Profile dropdown.
 
 type viewProcessor struct{}
 
@@ -108,74 +108,6 @@ destinations:
     type: path
     path: ` + "/tmp/{name}" + `
 `
-
-func TestPageSizesCommonFirstDedupeLabels(t *testing.T) {
-	c := newViewController(t, mixedSizesProfiles)
-	got := c.PageSizes()
-	// Chip.Profile carries the profile ID (issue #58); resolve to labels
-	// so the test speaks the person's words.
-	label := map[string]string{}
-	for _, o := range c.ProfileOptions() {
-		label[o.ID] = o.Label
-	}
-	want := []struct {
-		label, profile string
-	}{
-		{"Letter", "Copy"},        // common order first even though config is Card-first
-		{"A4", "PhotoLetter"},     //
-		{"Business card", "Card"}, //
-		{"Receipt", "Receipt"},    //
-	}
-	if len(got) != len(want) {
-		t.Fatalf("PageSizes = %+v, want %d entries", got, len(want))
-	}
-	for i, w := range want {
-		if got[i].Label != w.label || label[got[i].Profile] != w.profile {
-			t.Errorf("chip %d = %s→%s, want %s→%s", i, got[i].Label, label[got[i].Profile], w.label, w.profile)
-		}
-	}
-	// CopyGray (same letter size) is deduped: never a second Letter chip.
-	for _, o := range got {
-		if label[o.Profile] == "CopyGray" {
-			t.Error("second profile on the same size must not duplicate the chip")
-		}
-	}
-	// Exactly the current profile's size carries Selected.
-	var sel []string
-	for _, o := range got {
-		if o.Selected {
-			sel = append(sel, label[o.Profile])
-		}
-	}
-	if len(sel) != 1 || sel[0] != "Copy" {
-		t.Errorf("Selected chips = %v, want only the current profile Copy", sel)
-	}
-}
-
-func TestSelectPageSizeMapsToProfile(t *testing.T) {
-	c := newViewController(t, mixedSizesProfiles)
-	if err := c.SelectPageSize("card"); err != nil {
-		t.Fatal(err)
-	}
-	if s := c.Snapshot(); s.Profile != "Card" {
-		t.Errorf("profile = %q, want Card", s.Profile)
-	}
-	// Case/space tolerant, like every other size entry point.
-	if err := c.SelectPageSize(" A4 "); err != nil {
-		t.Fatal(err)
-	}
-	if s := c.Snapshot(); s.Profile != "PhotoLetter" {
-		t.Errorf("profile = %q, want PhotoLetter", s.Profile)
-	}
-	// A size nobody configured is refused by name — never guessed.
-	err := c.SelectPageSize("legal")
-	if err == nil || !strings.Contains(err.Error(), `legal`) {
-		t.Fatalf("err = %v, want a refusal naming the size", err)
-	}
-	if s := c.Snapshot(); s.Profile != "PhotoLetter" {
-		t.Errorf("refused selection changed the profile to %q", s.Profile)
-	}
-}
 
 func TestSettingsShortListMatchesValidator(t *testing.T) {
 	// The #52 adjacent-bug guard: every short-list size must survive config

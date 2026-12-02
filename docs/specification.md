@@ -106,9 +106,15 @@ are recorded in `docs/design-standards.md`.
 
 ### Ready
 
-This is the screen the device sits on. (The layout refresh here is issue #52: page size as the first-class knob, destination on its own screen, everything lifted above a docked status strip.)
+This is the screen the device sits on. (The layout refresh here is issue #52; the profile became the first-class knob in issue #67: destination on its own screen, everything lifted above a docked status strip.)
 
-- Page size chips, shown directly: the distinct page sizes of the configured profiles, common sizes first (Letter, A4, Legal, Business card, …). One tap selects the profile carrying that size. There is no separate profile selector here — the profile stays the config unit (it also carries mode and resolution), and Settings is where profiles themselves live.
+- Profile: one button naming the active profile. It opens a dropdown
+  that pops over the main display: a vertically scrolling list of every
+  profile — YAML and panel-created alike — scroll arrows, an ✕ that
+  closes without applying (the previous choice stands), and a ✓ that
+  commits. Tapping a row only highlights it; nothing changes until ✓.
+  The profile is the config unit (it carries mode and resolution);
+  selecting by identity, not by size, is the point.
 - A Destination button naming the current destination, beside Settings. With more than one destination it opens a dedicated destination screen (current highlighted, Back to Ready). With one, it shows the name and does not pretend there is a choice.
 - Sides: `One side` or `Both sides`. Always available. Hardware duplex is an optimization, not a requirement. See Scanner.
 - Pages: `One page` or `Whole stack`.
@@ -180,8 +186,8 @@ current settings into a panel profile; Delete asks for confirmation
 first, and a deleted YAML profile stays deleted via a tombstone; Apply
 activates the selection; Update saves the current settings into it so
 they survive restart. Below the list, the selected profile's page size,
-mode, and resolution come from the same fixed-width 3-wide chip grid the
-Ready screen uses (200, 300, 600 — never a free numeric field).
+mode, and resolution come from a fixed-width 3-wide chip grid
+(200, 300, 600 — never a free numeric field).
 Panel-managed profiles and explicit Updates live in the state database
 and overlay the YAML list; the YAML file itself is never written by the
 panel. Panel profiles persist every edit; a YAML profile keeps edits for
@@ -284,7 +290,7 @@ A profile names a size. The driver converts the name to millimeters and applies 
 | photo | 152.4 × 101.6 (6×4 in), unless the profile overrides `width_mm` and `height_mm` |
 | card | 85.6 × 54.0 (business card, CR80/ID-1) |
 
-The Ready chips, the Settings short list, and this table are the same set. A name in one that is not in the others is a bug (the short list once offered `id`, which existed nowhere else).
+The Settings short list and this table are the same set. A name in one that is not in the other is a bug (the short list once offered `id`, which existed nowhere else).
 
 If the requested size is larger than the reported bed, Scan does not start. The profile row explains why. Do not clip silently.
 

@@ -38,16 +38,6 @@ var (
 	ProfileModes       = []string{"color", "gray", "lineart"}
 )
 
-// PageSizeOption is one page-size chip on the Ready screen (spec § The
-// panel → Ready: the kiosk knob is the size of the thing you put on the
-// glass; the profile behind it carries mode and resolution).
-type PageSizeOption struct {
-	Label    string // panel words: "Letter", "Business card"
-	Size     string // config size key: "letter", "card"
-	Profile  string // profile ID: selecting this chip activates that profile
-	Selected bool   // this chip is the current selection's size
-}
-
 // sizeLabels are the panel words per size key; anything unlisted capitalizes
 // its first letter (an operator-defined custom falls through honestly).
 var sizeLabels = map[string]string{
@@ -87,43 +77,6 @@ func sizeLabel(size string) string {
 	return strings.ToUpper(string(r[:1])) + string(r[1:])
 }
 
-// PageSizes lists the distinct page sizes of the configured profiles for
-// the Ready chips: common sizes first (the order of ProfilePageSizes),
-// anything custom after in config order. A size maps to the FIRST profile
-// configured with it; Settings remains where profiles themselves live.
-func (c *Controller) PageSizes() []PageSizeOption {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	bySize := map[string]PageSizeOption{}
-	var rest []PageSizeOption
-	for _, id := range c.profs {
-		size := strings.ToLower(strings.TrimSpace(c.prof[id].PageSize))
-		if size == "" {
-			size = "auto"
-		}
-		if _, dup := bySize[size]; dup {
-			continue
-		}
-		opt := PageSizeOption{Label: sizeLabel(size), Size: size, Profile: id}
-		bySize[size] = opt
-		if !contains(ProfilePageSizes, size) {
-			rest = append(rest, opt)
-		}
-	}
-	out := make([]PageSizeOption, 0, len(bySize))
-	for _, size := range ProfilePageSizes {
-		if opt, ok := bySize[size]; ok {
-			out = append(out, opt)
-		}
-	}
-	out = append(out, rest...)
-	for i := range out {
-		out[i].Selected = out[i].Profile == c.profID
-	}
-	return out
-}
-
-// SelectPageSize picks the first profile configured with the given size
 // (Ready chip tap). Unknown sizes are refused, never guessed.
 func (c *Controller) SelectPageSize(size string) error {
 	size = strings.ToLower(strings.TrimSpace(size))
