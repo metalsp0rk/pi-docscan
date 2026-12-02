@@ -153,7 +153,10 @@ status: **Ready**, **Not ready**, or **Error**. Below, the detected and
 configured devices; tap selects one. **Retry** re-probes the current
 choice, **Re-scan** re-enumerates devices, and **Service restart**
 restarts `scanner.services` (an honest sentence when none are
-configured).
+configured). The tab reads an in-memory device list the scan subsystem
+feeds asynchronously (once at startup, then on Re-scan); while a probe
+runs the list is empty and a spinner says "Searching for devices…" —
+the panel never waits on hardware.
 
 **Pipeline.** One padded row per stage — Deskew, Sharpen, Text
 recognition — with an on/off toggle and an **Options** button opening

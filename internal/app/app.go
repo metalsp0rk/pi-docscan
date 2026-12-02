@@ -266,6 +266,7 @@ type Controller struct {
 	sides        scan.Side
 	pagesIntent  scan.PagesIntent
 	scanner      ScannerInfo
+	devices      devicesCache // Device tab list, fed async (issue #58 responsiveness)
 	queueCount   int
 	errLine      string
 

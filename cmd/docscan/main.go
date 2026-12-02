@@ -145,6 +145,9 @@ func run() int {
 		return 1
 	}
 	ctrl.SetScanner(scannerInfo())
+	// Seed the Device tab's cache once, asynchronously (issue #58
+	// responsiveness): the tab reads memory, never scanimage.
+	ctrl.RequestDeviceRefresh(ctx)
 
 	if *once {
 		return runOnce(ctx, ctrl, store, onceOptions{

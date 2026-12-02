@@ -3,8 +3,10 @@ package ui
 import (
 	"image"
 	"image/color"
+	"math"
 	"strconv"
 
+	"gioui.org/f32"
 	"gioui.org/layout"
 	"gioui.org/op"
 	"gioui.org/op/clip"
@@ -21,6 +23,41 @@ import (
 // their call sites.
 
 // txt builds a label style in the theme's face at the given size and color.
+// spinner draws a rotating arc overlay. The angle comes from the wall
+// clock (gtx.Now), so every painted frame shows a correct position; the
+// panel wakes frames fast while hardware probes run (App.spin) so it
+// visibly turns.
+func spinner(gtx layout.Context, d unit.Dp, col color.NRGBA) layout.Dimensions {
+	size := gtx.Dp(d)
+	if size < 12 {
+		size = gtx.Dp(24)
+	}
+	w := float32(gtx.Dp(unit.Dp(3)))
+	c := f32.Pt(float32(size)/2, float32(size)/2)
+	r := float32(size)/2 - w
+	rot := float32(float64(gtx.Now.UnixNano()%1400000000)/1.4e9) * 2 * math.Pi
+	const segs = 28
+	sweep := float32(1.5 * math.Pi)
+	p := new(clip.Path)
+	p.Begin(gtx.Ops)
+	for i := 0; i <= segs; i++ {
+		a := rot + float32(i)/segs*sweep
+		pt := f32.Pt(c.X+r*float32(math.Cos(float64(a))), c.Y+r*float32(math.Sin(float64(a))))
+		if i == 0 {
+			p.MoveTo(pt)
+		} else {
+			p.LineTo(pt)
+		}
+	}
+	stroke := clip.Stroke{Path: p.End(), Width: w}.Op()
+	macro := op.Record(gtx.Ops)
+	paint.Fill(gtx.Ops, col)
+	call := macro.Stop()
+	defer stroke.Push(gtx.Ops).Pop()
+	call.Add(gtx.Ops)
+	return layout.Dimensions{Size: image.Pt(size, size)}
+}
+
 func txt(th *material.Theme, size unit.Sp, col color.NRGBA, s string) material.LabelStyle {
 	l := material.Body1(th, s)
 	l.TextSize = size

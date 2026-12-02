@@ -91,6 +91,7 @@ func (a *App) Run(ctx context.Context, opts Options) error {
 	tickerDone := make(chan struct{})
 	defer close(tickerDone)
 	go a.tick(tickerDone)
+	go a.spin(tickerDone)
 
 	ops := new(op.Ops)
 	for {
@@ -129,6 +130,24 @@ func (a *App) Quit() {
 func (a *App) invalidate() {
 	if a.wake != nil {
 		a.wake()
+	}
+}
+
+// spin keeps the device-probe spinner turning: a faster wake loop that
+// fires ONLY while enumeration is in flight, so an idle panel stays
+// fully quiet and a probing panel repaints at ~16 fps.
+func (a *App) spin(done <-chan struct{}) {
+	t := time.NewTicker(60 * time.Millisecond)
+	defer t.Stop()
+	for {
+		select {
+		case <-done:
+			return
+		case <-t.C:
+			if a.ctrl.DevicesBusy() {
+				a.invalidate()
+			}
+		}
 	}
 }
 

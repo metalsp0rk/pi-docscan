@@ -45,6 +45,7 @@ type harness struct {
 	db        *jobs.Store
 	deliverer *scriptedDeliverer
 	frame     *op.Ops
+	devGate   chan struct{} // feed a token to complete one device enumeration
 }
 
 func newHarness(t *testing.T) *harness {
@@ -107,6 +108,15 @@ state:
 	t.Cleanup(func() { store.Close() })
 
 	del := &scriptedDeliverer{}
+	// Device enumeration stub, gated: a refresh only completes once the
+	// test hands it a token. Buffer 1; tests seed or hold as needed.
+	devGate := make(chan struct{}, 1)
+	t.Cleanup(func() {
+		select {
+		case devGate <- struct{}{}: // never strand the stub goroutine
+		default:
+		}
+	})
 	ctrl, err := app.New(cfg, app.Deps{
 		Store:      store,
 		CaptureFor: captureFor,
@@ -114,6 +124,14 @@ state:
 		Deliverer:  del,
 		Discover: func(ctx context.Context) app.ScannerInfo {
 			return app.ScannerInfo{Available: true, Name: "Test Scanner"}
+		},
+		DiscoverDevices: func(ctx context.Context) []app.DeviceInfo {
+			select {
+			case <-devGate:
+			case <-ctx.Done():
+				return nil
+			}
+			return []app.DeviceInfo{{Name: "stub:dev"}}
 		},
 		Now: time.Now,
 	})
@@ -142,7 +160,7 @@ state:
 		t.Logf("harness drain: controller still busy/prompting at cleanup deadline")
 	})
 
-	return &harness{t: t, cfg: cfg, ctrl: ctrl, a: a, st: newPanelState(), db: store, deliverer: del, frame: new(op.Ops)}
+	return &harness{t: t, cfg: cfg, ctrl: ctrl, a: a, st: newPanelState(), db: store, deliverer: del, frame: new(op.Ops), devGate: devGate}
 }
 
 // scriptedCapture spools two placeholder pages. Contents never matter:

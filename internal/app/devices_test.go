@@ -2,8 +2,22 @@ package app
 
 import (
 	"context"
+	"sync/atomic"
 	"testing"
+	"time"
 )
+
+// waitDevicesIdle waits for an async enumeration to settle.
+func waitDevicesIdle(t *testing.T, c *Controller) {
+	t.Helper()
+	for i := 0; i < 500; i++ {
+		if !c.DevicesBusy() {
+			return
+		}
+		time.Sleep(2 * time.Millisecond)
+	}
+	t.Fatal("device enumeration never settled")
+}
 
 // The Device tab layer (issue #58): status words, device list, and the
 // three maintenance actions — all behind Deps callbacks.
@@ -27,6 +41,8 @@ func TestDeviceOptionsMarksCurrentAndConfigured(t *testing.T) {
 		return []DeviceInfo{{Name: "epson:net"}, {Name: "hp:usb"}}
 	}
 	c.SetScanner(ScannerInfo{Available: true, Name: "hp:usb", State: ScannerReady})
+	c.RequestDeviceRefresh(context.Background())
+	waitDevicesIdle(t, c)
 
 	opts := c.DeviceOptions()
 	if len(opts) != 2 {
@@ -40,6 +56,57 @@ func TestDeviceOptionsMarksCurrentAndConfigured(t *testing.T) {
 	}
 	if opts[1].Label == "" {
 		t.Error("empty labels must fall back to the name")
+	}
+}
+
+// The tab must never wait on hardware (owner report: Device tab
+// sluggish): refresh returns at once, the list is honestly empty while
+// the probe runs, concurrent requests collapse to one probe, and the
+// cache repopulates on completion.
+func TestRequestDeviceRefreshIsAsyncAndEmptiesList(t *testing.T) {
+	c := newViewController(t, twoProfilesYAML)
+	release := make(chan struct{})
+	var calls int32
+	c.deps.DiscoverDevices = func(context.Context) []DeviceInfo {
+		atomic.AddInt32(&calls, 1)
+		<-release
+		return []DeviceInfo{{Name: "epson:net"}}
+	}
+
+	c.RequestDeviceRefresh(context.Background())
+	if !c.DevicesBusy() {
+		t.Fatal("refresh must mark busy synchronously")
+	}
+	if got := c.DeviceOptions(); len(got) != 0 {
+		t.Fatalf("list must be emptied while probing: %+v", got)
+	}
+	c.RequestDeviceRefresh(context.Background()) // must be ignored mid-probe
+	if !c.DevicesBusy() {
+		t.Fatal("second request must not cancel the running probe")
+	}
+
+	close(release)
+	waitDevicesIdle(t, c)
+	if got := c.DeviceOptions(); len(got) != 1 || got[0].Name != "epson:net" {
+		t.Fatalf("cache must repopulate: %+v", got)
+	}
+	if n := atomic.LoadInt32(&calls); n != 1 {
+		t.Fatalf("concurrent refresh must not double-probe: calls=%d", n)
+	}
+}
+
+func TestDeviceOptionsNeverCallsDepsDirectly(t *testing.T) {
+	c := newViewController(t, twoProfilesYAML)
+	var calls int32
+	c.deps.DiscoverDevices = func(context.Context) []DeviceInfo {
+		atomic.AddInt32(&calls, 1)
+		return nil
+	}
+	for i := 0; i < 50; i++ {
+		c.DeviceOptions() // what layout does every frame
+	}
+	if n := atomic.LoadInt32(&calls); n != 0 {
+		t.Fatalf("DeviceOptions shelled out %d times: layout must read the cache only", n)
 	}
 }
 
