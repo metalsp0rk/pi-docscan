@@ -200,12 +200,12 @@ func TestParseGeometryVariants(t *testing.T) {
 			wantUnit: "mm", wantBedW: 215.9, wantBedH: 279.4, wantBedUnit: "mm",
 		},
 		{
-			// Known tolerance gap (reported as a finding): the high-pair
-			// parse is anchored at end-of-line, so a backend that prints
-			// "high ... low ..." yields no bed — only the origin parses.
-			name:     "high before low parses the origin only",
+			// Fixed (issue #46): the high branch strips the "low ..."
+			// tail, so a backend printing "high ... low ..." reports
+			// the bed size, not just the origin.
+			name:     "high before low parses both",
 			line:     "Geometry: high 420.0x297.0mm low 0x0mm",
-			wantUnit: "mm", wantBedW: 0, wantBedH: 0, wantBedUnit: "",
+			wantUnit: "mm", wantBedW: 420, wantBedH: 297, wantBedUnit: "mm",
 		},
 		{
 			name:     "high without low: origin stays zero",
