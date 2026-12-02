@@ -1,0 +1,88 @@
+# Panel design standards
+
+Patterns this panel ships by. They came out of real walks of the running
+kiosk — every rule here exists because something read wrong without it.
+Code that violates one is a bug; a pattern that earns an exception gets
+this file changed in the same PR first.
+
+## Language
+
+- **Speak the person's words, not the config's.** The Ready screen offers
+  page sizes, not profile names; a profile stays the config unit behind
+  the choice. If an operator knob has a plain noun ("page size", "one
+  page"), the panel says the noun, not the file format.
+- **Spec words are exact.** Chip and button strings (`One page`,
+  `Whole stack`, `Both sides`, …) are pinned by label tests against
+  spec § The panel. Renaming a word is a spec change first, code second.
+- **Honest progress.** Speak in pages, never driver percentages. The bar
+  is a page ladder (`pageLadder`): a sliver before the first page, each
+  page closes half the remaining distance, and it never reaches full
+  while the pipeline still runs. No fake numbers.
+- **Never promise what cannot happen.** Abort is red and only ever
+  cancels what is cancellable (the scan). A send cannot be cancelled in
+  v1, so sending shows an inert `Sending…` — not a red button that would
+  lie.
+
+## Tokens and paint
+
+- One token set, one home: `internal/ui/theme.go` (bg, surface, primary,
+  onPrimary, text, faint, danger, ok, placeholder). Screens never
+  hardcode a color (spec § Code shape).
+- **Sizes are tokens too.** `pad` (shell inset), `scanW` (action column
+  width), `chipPad` (breathing room around every tap surface) live beside
+  the colors. A literal spacing value repeated twice is a bug.
+- **Fill the window yourself, draw with Fill.** `render()` paints the bg
+  token via `paintWindowBackground` before anything else — Gio fills
+  nothing on its own — and every solid shape goes through `paint.Fill` /
+  `FillShape`. A bare `paint.ColorOp{}.Add()` records content that never
+  draws (the original white-panel bug; guarded by
+  `render_pixels_test.go`, which reads real framebuffer pixels).
+
+## Tap surfaces
+
+- **Adjacent targets are separated, always.** Every discrete chip,
+  toggle, and picker row carries `chipPad` (2dp) on all sides; the
+  surfaces must never touch or read as one connected bar.
+- **Minimum touch size** (`minTouchDp`, 48dp) applies to the whole
+  clickable cell — padding belongs to the cell, so the visible chip may
+  shrink but the tap zone never does.
+- **Disabled means drained.** A disabled control renders muted and
+  consumes its own clicks (`chipBar.disable`, `inert`): the look must
+  never leak a tap into the controller.
+
+## Layout discipline (Gio)
+
+- **Pin columns that hold `Flexed` children.** `Flex` hands `Flexed`
+  children `mainMax` and measures a `Rigid` child by what it asks for:
+  an unpinned column with `Flexed` rows measures the whole window and
+  starves its siblings to zero. Fixed columns set `Min.X == Max.X`
+  before laying children out (`shellActions` pins `scanW`).
+- **Fixed cell width beats per-row stretching.** The page-size block
+  lays chips on cells of row-width ÷ `sizePerRow` (3), remainder padded
+  empty: short rows keep chips at grid width. A lone stretched chip
+  under a full row reads as a mistake.
+- **Common sense ordering is the product's, not the config's.** Sizes
+  render common-first (Letter, A4, Legal, Business card, …) regardless
+  of YAML order; unknown/custom sizes come last in config order, never
+  hidden.
+- The one Scan button holds the column's remaining height; navigation
+  (Destination, Settings, queue) sits above it, never below.
+
+## The same set, everywhere
+
+- A size name must exist in the geometry table, config validation, the
+  backend option list, and the panel's short list — all four, or it
+  exists nowhere (`id` once lived in exactly one of them; tests pin it
+  as unknown everywhere).
+- If only one destination exists, show the name and do not pretend
+  there is a choice. Same for sizes.
+
+## Proof by pixels
+
+- Layout bugs hide from color counts: the broken shell drew every token
+  and stacked them on the wrong side of the window. Tests assert **where
+  colors land** — `shell_geometry_test.go` renders the full shell
+  through a real GPU context and fails unless Scan is blue in the right
+  column, Abort is red there while busy, and the status strip spans the
+  bottom edge. New layout claims need a pixel assertion that fails
+  without them.

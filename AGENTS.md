@@ -57,6 +57,13 @@ open issue with the `documentation` label.
   **names** of environment variables, never values. Never log secret values,
   file contents, or HTTP headers that contain them (spec § Security).
 
+## Design standards
+
+- [`docs/design-standards.md`](docs/design-standards.md) records the
+  panel's visual and interaction patterns (language, tokens, tap
+  surfaces, layout discipline, pixel proof). Code that violates one is a
+  bug; an exception means the doc changes in the same PR, first.
+
 ## Subagents
 
 - Use subagents **frequently** for large jobs to keep the main session's
