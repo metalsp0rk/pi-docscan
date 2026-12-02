@@ -1,0 +1,5 @@
+# Optional share-mount helpers (spec § Mounts). Installed only with
+# WITH_SHARES=1 on the build. Format: name=version, one per line.
+
+cifs-utils=7.3-r1
+nfs-utils=2.6.4-r4

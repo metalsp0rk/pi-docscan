@@ -1,0 +1,6 @@
+# Driver additions from the Brother driver-path proof (#78) land HERE.
+# The planned SANE path for the ADS-1200 is the x86 sidecar (brscan5 +
+# saned in an amd64 chroot under qemu binfmt, reached through the
+# net: frontend — which sane-backends already ships). Until #78
+# proves it, this file carries no pins: the image builder skips it.
+# Format: one `name=version` per line; comments and blanks ignored.

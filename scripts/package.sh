@@ -49,9 +49,14 @@ EOF
 	echo "$DIST/docscan-${VERSION}-linux-${arch}-${libc}.tar.gz"
 }
 
+# TARGET=<arch>-<libc> packages one combo (the appliance image consumes a
+# single tarball); unset packages the full matrix, as CI does.
 sums="$DIST/SHA256SUMS"; : >"$sums"
 for combo in "amd64 glibc" "arm64 glibc" "amd64 musl" "arm64 musl"; do
 	set -- $combo
+	if [ -n "${TARGET:-}" ] && [ "$TARGET" != "$1-$2" ]; then
+		continue
+	fi
 	[ -x "dist/bin/docscan-$1-$2" ] || { echo "missing dist/bin/docscan-$1-$2"; exit 1; }
 	archive=$(staged_for "$1" "$2")
 	(cd "$DIST" && sha256sum "${archive#dist/}") >>"$sums"
