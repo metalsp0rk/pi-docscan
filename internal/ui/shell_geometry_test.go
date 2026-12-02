@@ -206,4 +206,36 @@ func TestSettingsGeometryBackIsSeparated(t *testing.T) {
 			t.Errorf("section card missing in band %v (surface px %d)", band, n)
 		}
 	}
+
+	// No chip may paint a full-width strip. widget.List hands elements
+	// UNBOUNDED width; a grid that trusts Max.X once drew every row as
+	// one 760px bar (the "cells far too wide" report, in its purest
+	// form). A selected chip must be cell-sized: no primary run wider
+	// than a generous cell (340px) anywhere on the page.
+	for y := 80; y < py-8; y += 3 {
+		if w := s.longestRun(y, rgbPrimary, 20, 340, 8); w > 340 {
+			t.Fatalf("primary strip %d px wide at y=%d: chips must be cell-sized, not page-sized (widget.List gives elements unbounded width — clamp the element to the viewport)", w, y)
+			break
+		}
+	}
+}
+
+// longestRun measures the longest horizontal run of col at row y,
+// early-exiting above `maxw` with the window width so a strip is caught.
+func (s *shot) longestRun(y int, col [3]int, x0, maxw, tol int) int {
+	best, run := 0, 0
+	for x := x0; x < px-8; x++ {
+		if s.isNear(x, y, col, tol) {
+			run++
+			if run > best {
+				best = run
+				if best > maxw {
+					return best
+				}
+			}
+			continue
+		}
+		run = 0
+	}
+	return best
 }

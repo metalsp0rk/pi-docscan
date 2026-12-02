@@ -110,7 +110,15 @@ func (s *settingsDestState) init() {
 func (a *App) settingsScroll(th *material.Theme, st *panelState, gtx layout.Context) layout.Dimensions {
 	sst := &st.settings
 	sections := []settingsSection{sectionScanner, sectionDefaults, sectionProfile, sectionQueue}
+	// widget.List hands elements UNBOUNDED constraints (both axes). Any
+	// element that does width math (chipGrid!) must see the viewport
+	// width, not 999972 — that overflow once painted every chip row as
+	// one full-width strip. Capture the bounded width OUTSIDE the list.
+	vpW := gtx.Constraints.Max.X
 	return sst.list.Layout(gtx, len(sections), func(gtx layout.Context, i int) layout.Dimensions {
+		if gtx.Constraints.Max.X <= 0 || gtx.Constraints.Max.X > vpW {
+			gtx.Constraints.Max.X = vpW
+		}
 		return layout.Inset{Top: unit.Dp(6)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 			switch sections[i] {
 			case sectionScanner:
