@@ -68,6 +68,7 @@ type settingsState struct {
 
 	device   deviceTabState
 	capture  settingsCaptureState
+	kbd      keyboardState // the on-screen keyboard popup (issue #59)
 	pipeline pipelineTabState
 	dests    settingsDestState
 	profiles settingsProfileState
@@ -172,6 +173,7 @@ type settingsProfileState struct {
 	deleteBtn  widget.Clickable
 	apply      widget.Clickable
 	update     widget.Clickable
+	renameBtn  widget.Clickable
 	confirmYes widget.Clickable
 	confirmNo  widget.Clickable
 	confirming bool
@@ -271,6 +273,9 @@ func (a *App) layoutSettings(th *material.Theme, st *panelState, gtx layout.Cont
 	if sst.capture.dd.open {
 		a.layoutDropdown(th, gtx, &sst.capture.dd)
 	}
+	if sst.kbd.open {
+		a.layoutKeyboard(th, gtx, &sst.kbd) // typing over the tabs (#59)
+	}
 	// Local state is not controller state: switching tabs, selecting a
 	// row, or opening a confirmation changes nothing the controller knows
 	// about, so notify() never fires and the frame that CONSUMED the tap
@@ -308,7 +313,7 @@ func (a *App) settingsSig(st *panelState) string {
 	s.device.mu.Unlock()
 	p := &s.profiles
 	c := &s.capture
-	return fmt.Sprintf("%d|%s|%s|%s|%v|%v|%v|%v|%v|%s|%s|%s|%d|%d|%d|%d|%s",
+	return fmt.Sprintf("%d|%s|%s|%s|%v|%v|%v|%v|%v|%s|%s|%s|%d|%d|%d|%d|%s|%v|%s|%v",
 		s.tab,
 		s.pipeline.optsFor,
 		p.selected, p.note, p.confirming, p.noteBad,
@@ -316,7 +321,8 @@ func (a *App) settingsSig(st *panelState) string {
 		devLine,
 		strings.Join(lines, "\x01"), strings.Join(busy, "\x01"),
 		len(p.rows), len(s.tabs.clicks),
-		c.kind, b2i(c.dd.open), strings.Join(c.dd.pending, "\x02"))
+		c.kind, b2i(c.dd.open), strings.Join(c.dd.pending, "\x02"),
+		s.kbd.open, s.kbd.value, s.kbd.shift)
 }
 
 // tabCards builds the active tab's cards as closures over this frame.
@@ -1003,12 +1009,52 @@ func (a *App) profilesListCard(th *material.Theme, st *panelState, gtx layout.Co
 						return layout.UniformInset(chipPad).Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 							d, clicked := tapButton(th, gtx, &pst.newOne, "New", T.surface, T.text, sizeSmallSp)
 							if clicked {
-								id, err := a.ctrl.NewProfile(a.runCtx)
-								if err != nil {
-									pst.note, pst.noteBad = "Could not create one.", true
-								} else {
-									pst.selected, pst.note, pst.noteBad = id, "Created.", false
+								// Issue #59: the panel has no keyboard,
+								// so naming is a tap-in popup. The
+								// profile is created AT ✓, so ✕ leaves
+								// nothing behind.
+								k := &st.settings.kbd
+								st.settings.capture.dd.open = false // one popup at a time
+								k.openWith("Name the new profile", "", func(name string) {
+									id, err := a.ctrl.NewProfileNamed(a.runCtx, name)
+									if err != nil {
+										pst.note, pst.noteBad = "That name didn't work.", true
+									} else {
+										pst.selected, pst.note, pst.noteBad = id, "Created.", false
+									}
+								})
+								a.invalidate()
+							}
+							return d
+						})
+					}),
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						return layout.UniformInset(chipPad).Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+							d, clicked := tapButton(th, gtx, &pst.renameBtn, "Rename", T.surface, T.text, sizeSmallSp)
+							if clicked {
+								fromYAML, curName := true, ""
+								for _, o := range a.ctrl.ProfileOptions() {
+									if o.ID == pst.selected {
+										fromYAML = o.FromYAML
+									}
 								}
+								for _, dd := range a.ctrl.ProfileDetails() {
+									if dd.ID == pst.selected {
+										curName = dd.Name
+									}
+								}
+								k := &st.settings.kbd
+								st.settings.capture.dd.open = false
+								k.openWith("Rename the profile", curName, func(name string) {
+									if err := a.ctrl.RenameProfile(a.runCtx, pst.selected, name); err != nil {
+										pst.note, pst.noteBad = "That name didn't work.", true
+									} else if fromYAML {
+										pst.note, pst.noteBad = "Renamed. Update it to keep the name.", false
+									} else {
+										pst.note, pst.noteBad = "Renamed.", false
+									}
+								})
+								a.invalidate()
 							}
 							return d
 						})

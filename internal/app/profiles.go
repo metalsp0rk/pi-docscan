@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/json"
+	"errors"
 	"fmt"
 	mrand "math/rand"
 	"strings"
@@ -153,11 +154,29 @@ func (c *Controller) applyStoredProfiles(ctx context.Context) error {
 // random string. Returns the new profile's ID.
 func (c *Controller) NewProfile(ctx context.Context) (string, error) {
 	c.mu.Lock()
+	name := c.uniqueRandomName()
+	c.mu.Unlock()
+	return c.NewProfileNamed(ctx, name)
+}
+
+// NewProfileNamed creates a panel profile carrying the NAME typed on
+// the on-screen keyboard (issue #59): trimmed, non-empty, at most 40
+// runes (RenameProfile's bound, the same door). Names are display-only
+// and may repeat (issue #58): uniqueness is a courtesy, not a rule.
+func (c *Controller) NewProfileNamed(ctx context.Context, name string) (string, error) {
+	name = trimName(name)
+	if name == "" {
+		return "", errors.New("app: profile name must not be empty")
+	}
+	if len([]rune(name)) > 40 {
+		return "", errors.New("app: profile name too long (40 runes max)")
+	}
+	c.mu.Lock()
 	defer c.mu.Unlock()
 	src := c.profile()
 	p := c.effectiveCopy(src)
 	p.ID = newProfileID()
-	p.Name = c.uniqueRandomName()
+	p.Name = name
 	c.prof[p.ID] = &p
 	c.labels[p.ID] = p.Name
 	c.origin[p.ID] = jobs.PanelSource

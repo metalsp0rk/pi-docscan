@@ -78,6 +78,11 @@ this file changed in the same PR first.
   otherwise a chip row computes a 333k-pixel cell and paints one
   page-wide strip. The Settings geometry test fails on any primary
   run wider than a generous cell.
+- **Popups share one rail grammar.** Dropdowns, the keyboard, and any
+  future popup pin the SAME right rail: ✕ (cancel, previous state
+  stands) above ✓ (commit), fixed-width column, content beside it.
+  The keyboard is plain buttons only — never a text field expecting a
+  physical keyboard the appliance does not have.
 - **Popup selectors commit on ✓, not on tap.** A dropdown's rows are
   *pending* highlights; the ✓ checkbox on the rail commits and the ✕
   just above it closes with the previous choice untouched (owner
