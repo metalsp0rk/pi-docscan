@@ -4,6 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
+
+	"github.com/metalsp0rk/pi-docscan/internal/config"
 )
 
 // The Device tab (issue #58): the connected scanner with an honest status,
@@ -13,10 +16,169 @@ import (
 
 // DeviceInfo is one scanner the Device tab can show.
 type DeviceInfo struct {
-	Name       string // scanimage device string ("epson:net:192.168.1.5")
-	Label      string // friendlier line when known (Make/Model), else Name
-	Current    bool   // the connected/selected device
-	Configured bool   // named in scanner.device (wins when both listed)
+	Name       string      // scanimage device string ("epson:net:192.168.1.5")
+	Label      string      // friendlier line when known (Make/Model), else Name
+	Current    bool        // the connected/selected device
+	Configured bool        // named in scanner.device (wins when both listed)
+	Caps       *DeviceCaps // discovered capability set; nil when unknown
+}
+
+// DeviceCaps is the panel's in-memory mirror of one scanner's
+// discovered capabilities (issue #68): what the device ACTUALLY offers,
+// captured during discovery alongside the name, normalized to the
+// panel's own vocabulary (lowercase keys). It is the single
+// hardware-abstraction surface the UI reads — the panel never shells
+// out or asks the driver directly; the scan subsystem feeds this object
+// and every capability-driven control (the Capture tab's dropdowns)
+// reads only it.
+type DeviceCaps struct {
+	Sources     []string // source names as the device spells them ("Flatbed", "ADF")
+	Modes       []string // panel keys: "color", "gray", "lineart", … (lowercased)
+	Resolutions []int    // dpi, ascending, deduped
+	PageSizes   []string // panel size keys where mappable ("a4"), raw lowercase otherwise
+	Feeder      bool
+	Duplex      bool
+}
+
+// scannerCapsLocked answers the capability set for the CURRENT scanner
+// by name (must hold c.mu). ok=false means the cache holds nothing for
+// it — callers fall back honestly, never guessing.
+func (c *Controller) scannerCapsLocked() (*DeviceCaps, bool) {
+	if c.scanner.Name == "" {
+		return nil, false
+	}
+	for i := range c.devices.raw {
+		d := &c.devices.raw[i]
+		if d.Name == c.scanner.Name && d.Caps != nil {
+			return d.Caps, true
+		}
+	}
+	return nil, false
+}
+
+// ScannerCapabilities is the Device/Capture tabs' read-only view of the
+// connected scanner's capabilities. Cache-only: never blocks, never
+// shells out — safe from layout.
+func (c *Controller) ScannerCapabilities() (*DeviceCaps, bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	caps, ok := c.scannerCapsLocked()
+	if !ok {
+		return nil, false
+	}
+	cop := *caps
+	cop.Sources = append([]string(nil), caps.Sources...)
+	cop.Modes = append([]string(nil), caps.Modes...)
+	cop.Resolutions = append([]int(nil), caps.Resolutions...)
+	cop.PageSizes = append([]string(nil), caps.PageSizes...)
+	return &cop, true
+}
+
+// CaptureChoices is one render's worth of Capture-tab dropdown options:
+// what the device offers where known, the config short lists where not,
+// and an honest flag for which source won (the dropdown note says
+// "from the scanner" vs "device unknown — from config").
+type CaptureChoices struct {
+	Sizes                 []string
+	Modes                 []string
+	Resolutions           []int
+	SizesFromDevice       bool
+	ModesFromDevice       bool
+	ResolutionsFromDevice bool
+}
+
+// ProfileFieldOptions computes the Capture tab's dropdown options from
+// the connected device's cached capabilities (issue #68): a device that
+// cannot feed A4 does not offer A4; a 600-dpi-max device does not offer
+// 1200. Intersections keep the panel's order (design standards: the
+// product owns ordering). Where a capability is unknown or its
+// intersection empty, the config short list stands with the flag false.
+// The active profile's own values are always kept in the list (an
+// existing setting is never silently orphaned).
+func (c *Controller) ProfileFieldOptions() CaptureChoices {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.profileFieldOptionsLocked(c.profile())
+}
+
+// profileFieldOptionsLocked computes the choices for one profile (must
+// hold c.mu). prof may be nil when nothing resolves.
+func (c *Controller) profileFieldOptionsLocked(prof *config.Profile) CaptureChoices {
+	ch := CaptureChoices{
+		Sizes:       append([]string(nil), ProfilePageSizes...),
+		Modes:       append([]string(nil), ProfileModes...),
+		Resolutions: append([]int(nil), ProfileResolutions...),
+	}
+	caps, ok := c.scannerCapsLocked()
+	if !ok {
+		return ch
+	}
+	if inter := intersectKeepOrder(ProfilePageSizes, caps.PageSizes); len(inter) > 0 {
+		if prof != nil && prof.PageSize != "" && !contains(inter, prof.PageSize) && containsAny(caps.PageSizes, prof.PageSize) {
+			inter = append(inter, prof.PageSize)
+		}
+		ch.Sizes, ch.SizesFromDevice = inter, true
+	}
+	if inter := intersectKeepOrder(ProfileModes, caps.Modes); len(inter) > 0 {
+		if prof != nil && prof.Mode != "" && !contains(inter, prof.Mode) && containsAny(caps.Modes, prof.Mode) {
+			inter = append(inter, prof.Mode)
+		}
+		ch.Modes, ch.ModesFromDevice = inter, true
+	}
+	if len(caps.Resolutions) > 0 {
+		// Device resolutions are the offer verbatim (ascending): the
+		// short list must not silently veto a real 1200 dpi. The
+		// profile's own value always rides along.
+		res := append([]int(nil), caps.Resolutions...)
+		if prof != nil && prof.Resolution > 0 && !containsInt(res, prof.Resolution) {
+			res = append(res, prof.Resolution)
+			sortInts(res)
+		}
+		ch.Resolutions, ch.ResolutionsFromDevice = res, true
+	}
+	return ch
+}
+
+// intersectKeepOrder keeps a's order, dropping anything b lacks
+// (case-insensitive on b).
+func intersectKeepOrder(a, b []string) []string {
+	lower := make(map[string]bool, len(b))
+	for _, s := range b {
+		lower[strings.ToLower(strings.TrimSpace(s))] = true
+	}
+	var out []string
+	for _, s := range a {
+		if lower[strings.ToLower(s)] {
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
+func containsAny(list []string, want string) bool {
+	for _, s := range list {
+		if strings.EqualFold(strings.TrimSpace(s), want) {
+			return true
+		}
+	}
+	return false
+}
+
+func containsInt(list []int, want int) bool {
+	for _, v := range list {
+		if v == want {
+			return true
+		}
+	}
+	return false
+}
+
+func sortInts(xs []int) {
+	for i := 1; i < len(xs); i++ {
+		for j := i; j > 0 && xs[j] < xs[j-1]; j-- {
+			xs[j], xs[j-1] = xs[j-1], xs[j]
+		}
+	}
 }
 
 // ServiceOutcome reports one service restart attempt.

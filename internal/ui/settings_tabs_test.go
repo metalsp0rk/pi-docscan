@@ -29,8 +29,8 @@ func TestSettingsTabsSwitch(t *testing.T) {
 	openSettings(t, h)
 
 	tabs := h.st.settings.tabs
-	if len(tabs.clicks) != 4 {
-		t.Fatalf("tab bar laid out %d cells, want 4", len(tabs.clicks))
+	if len(tabs.clicks) != len(tabNames) {
+		t.Fatalf("tab bar laid out %d cells, want %d", len(tabs.clicks), len(tabNames))
 	}
 	tabs.clicks[tabProfiles].Click()
 	h.render() // consumes the tap
@@ -409,5 +409,150 @@ func TestStatusStripPointsAtSettings(t *testing.T) {
 	msg, _ := statusFor(snap, false)
 	if msg != app.SentenceScannerConfigure {
 		t.Fatalf("strip = %q, want the configure sentence", msg)
+	}
+}
+
+// --- Capture tab (issue #68) -------------------------------------------
+
+// seedConnectedDevice names the stub device as the connected scanner and
+// completes one gated enumeration, so the Capture tab has real caps to
+// render (the harness device stub carries sizes/modes/resolutions).
+func seedConnectedDevice(t *testing.T, h *harness) {
+	t.Helper()
+	h.ctrl.SetScanner(app.ScannerInfo{Available: true, Name: "stub:dev", State: app.ScannerReady})
+	h.ctrl.RequestDeviceRefresh(context.Background())
+	h.devGate <- struct{}{}
+	waitUntil(t, "device caps cached", func() bool { return !h.ctrl.DevicesBusy() })
+}
+
+func TestCaptureTabOffersDeviceResolutions(t *testing.T) {
+	h := newHarness(t)
+	seedConnectedDevice(t, h)
+	openSettings(t, h)
+	h.st.settings.tab = tabCapture
+	h.render()
+	h.render()
+
+	c := &h.st.settings.capture
+	c.resBtn.Click()
+	h.render() // consumes the tap
+	h.render() // popup lays out its rows
+	if !c.dd.open || c.kind != ddRes {
+		t.Fatal("Resolution must open the dropdown in resolution mode")
+	}
+	ids := map[string]bool{}
+	for _, o := range c.dd.list {
+		ids[o.ID] = true
+	}
+	if !ids["1200"] {
+		t.Fatalf("the device's 1200 dpi must be offered: %v", ids)
+	}
+	if ids["600"] {
+		t.Fatal("a resolution the device does NOT offer must not appear once caps are known")
+	}
+
+	// Choose 1200 and confirm: it must land on the profile.
+	idx := -1
+	for i, o := range c.dd.list {
+		if o.ID == "1200" {
+			idx = i
+		}
+	}
+	c.dd.rows[idx].Click()
+	h.render()
+	c.dd.confirm.Click()
+	h.render()
+	for _, d := range h.ctrl.ProfileDetails() {
+		if d.Name == "Letter" && d.Resolution != 1200 {
+			t.Fatalf("resolution after ✓ = %d, want 1200", d.Resolution)
+		}
+	}
+}
+
+// ✕ keeps the previous setting (owner layout, exercised on a real field).
+func TestCaptureTabCancelKeepsSetting(t *testing.T) {
+	h := newHarness(t)
+	seedConnectedDevice(t, h)
+	openSettings(t, h)
+	h.st.settings.tab = tabCapture
+	h.render()
+	h.render()
+
+	before := ""
+	for _, d := range h.ctrl.ProfileDetails() {
+		if d.Name == "Letter" {
+			before = d.Mode
+		}
+	}
+	c := &h.st.settings.capture
+	c.modeBtn.Click()
+	h.render()
+	h.render()
+	if len(c.dd.list) < 2 {
+		t.Fatalf("mode dropdown needs options, got %d", len(c.dd.list))
+	}
+	other := 0
+	for i, o := range c.dd.list {
+		if o.ID != before {
+			other = i
+		}
+	}
+	c.dd.rows[other].Click() // pending, not applied
+	h.render()
+	c.dd.cancel.Click()
+	h.render()
+	for _, d := range h.ctrl.ProfileDetails() {
+		if d.Name == "Letter" && d.Mode != before {
+			t.Fatalf("✕ must keep the previous mode: %q -> %q", before, d.Mode)
+		}
+	}
+}
+
+// The Capture profile picker drives the SAME selection the Profiles list
+// uses; ✓ applies, and the field card follows.
+func TestCaptureTabProfilePicker(t *testing.T) {
+	h := newHarness(t)
+	openSettings(t, h)
+	h.st.settings.tab = tabCapture
+	h.render()
+	h.render()
+
+	c := &h.st.settings.capture
+	before := h.st.settings.profiles.selected
+	c.profileBtn.Click()
+	h.render()
+	h.render()
+	if !c.dd.open || c.kind != ddProfile {
+		t.Fatal("the profile button must open the profile dropdown")
+	}
+	take := -1
+	for i, o := range c.dd.list {
+		if o.ID != before {
+			take = i
+		}
+	}
+	c.dd.rows[take].Click()
+	h.render()
+	c.dd.confirm.Click()
+	h.render()
+	if got := h.st.settings.profiles.selected; got == before || got == "" {
+		t.Fatalf("✓ must move the shared selection: %q -> %q", before, got)
+	}
+}
+
+// Without capabilities the honest fallback stands: the short list with a
+// "from config" note (the note text is the contract).
+func TestCaptureTabFallbackNote(t *testing.T) {
+	h := newHarness(t)
+	openSettings(t, h) // scanner is "Test Scanner": no cache entry, no caps
+	h.st.settings.tab = tabCapture
+	h.render()
+	h.render()
+	ch := h.ctrl.ProfileFieldOptions()
+	if ch.SizesFromDevice || ch.ResolutionsFromDevice {
+		t.Fatal("no caps must mean config fallback")
+	}
+	if len(ch.Resolutions) != 3 { // 200/300/600
+		t.Fatalf("fallback resolutions = %v", ch.Resolutions)
 	}
 }

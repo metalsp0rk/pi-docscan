@@ -157,6 +157,19 @@ Reachable from the gear on Ready. It may use a keyboard later. v1 does not need 
 Settings is four tabs under the header (issue #58); Back always leaves
 Settings, and a sub-menu's Back returns to its tab.
 
+**Capture** (issue #68, the old "Settings of PROFILE_NAME" pane, now its
+own tab): pick which profile to configure, then set its page size, mode
+and resolution with dropdown popups (the #67 component: pending until
+✓, ✕ keeps the previous choice). The options come from the connected
+device's **stored capabilities** — captured during discovery and re-scan
+into the device object, the panel's only window onto the hardware. A
+device that cannot feed A4 does not offer A4; a 600-dpi device does not
+offer 1200; the profile's own values always stay offered. Where
+capabilities are unknown the config short lists stand, and the card
+says so in one line. Apply is the same gate the old editor used: values
+the panel has no words or geometry for are refused whatever the driver
+claims. Update lives on Profiles.
+
 **Device.** The connected scanner's name (or "None") with an honest
 status: **Ready**, **Not ready**, or **Error**. "None" is never
 **Ready**: a scanner without a device name is Not ready, whatever the
@@ -188,6 +201,12 @@ activates the selection; Update saves the current settings into it so
 they survive restart. Below the list, the selected profile's page size,
 mode, and resolution come from a fixed-width 3-wide chip grid
 (200, 300, 600 — never a free numeric field).
+The device object behind the Device and Capture tabs holds, per
+discovered device, its name and — when `scanimage -A` answered — its
+sources, modes, resolutions and page sizes. Nothing in the panel asks
+the driver directly (design standards: layout never blocks; hardware
+only through the device object).
+
 Panel-managed profiles and explicit Updates live in the state database
 and overlay the YAML list; the YAML file itself is never written by the
 panel. Panel profiles persist every edit; a YAML profile keeps edits for

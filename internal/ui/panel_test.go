@@ -131,7 +131,11 @@ state:
 			case <-ctx.Done():
 				return nil
 			}
-			return []app.DeviceInfo{{Name: "stub:dev"}}
+			return []app.DeviceInfo{{Name: "stub:dev", Caps: &app.DeviceCaps{
+				Modes:       []string{"color", "gray"},
+				Resolutions: []int{100, 300, 1200},
+				PageSizes:   []string{"letter", "a4"},
+			}}}
 		},
 		Now: time.Now,
 	})
