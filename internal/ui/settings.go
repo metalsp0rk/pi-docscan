@@ -278,8 +278,10 @@ func (a *App) runDestTest(sst *settingsDestState, name string) {
 func (a *App) settingsProfileEditor(th *material.Theme, st *panelState, gtx layout.Context) layout.Dimensions {
 	pst := &st.settings.profiles
 	details := a.ctrl.ProfileDetails()
-	if pst.editing == "" || !profileNamed(details, pst.editing) {
-		pst.editing = a.ctrl.Snapshot().Profile
+	// pst.editing keys by profile ID (issue #58): names are display-only
+	// and may repeat, so the editor must never resolve by name.
+	if pst.editing == "" || !profileIDE(details, pst.editing) {
+		pst.editing = a.ctrl.Snapshot().ProfileID
 	}
 	names := make([]string, 0, len(details))
 	for _, d := range details {
@@ -289,9 +291,9 @@ func (a *App) settingsProfileEditor(th *material.Theme, st *panelState, gtx layo
 		col := layout.Flex{Axis: layout.Vertical, Spacing: layout.SpaceEvenly}
 		dims := col.Layout(gtx,
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				d, i := chipGrid(th, gtx, pst.nameBars[:], names, pst.editing, sizePerRow, false)
+				d, i := chipGrid(th, gtx, pst.nameBars[:], names, nameOf(details, pst.editing), sizePerRow, false)
 				if i >= 0 {
-					pst.editing = names[i]
+					pst.editing = details[i].ID
 				}
 				return d
 			}),
@@ -303,19 +305,31 @@ func (a *App) settingsProfileEditor(th *material.Theme, st *panelState, gtx layo
 	})
 }
 
-func profileNamed(ds []app.ProfileDetail, name string) bool {
+func profileIDE(ds []app.ProfileDetail, id string) bool {
 	for _, d := range ds {
-		if d.Name == name {
+		if d.ID == id {
 			return true
 		}
 	}
 	return false
 }
 
+// nameOf maps the edited profile's ID back to its display label (the chip
+// grid speaks words, not UUIDs). Duplicate labels pick the first match —
+// a known, accepted trade until renaming/OSK (#59) lands.
+func nameOf(ds []app.ProfileDetail, id string) string {
+	for _, d := range ds {
+		if d.ID == id {
+			return d.Name
+		}
+	}
+	return ""
+}
+
 func (a *App) profileFields(th *material.Theme, pst *settingsProfileState, gtx layout.Context, details []app.ProfileDetail) layout.Dimensions {
 	var cur app.ProfileDetail
 	for _, d := range details {
-		if d.Name == pst.editing {
+		if d.ID == pst.editing {
 			cur = d
 		}
 	}

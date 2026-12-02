@@ -199,11 +199,9 @@ func buildProfiles(raw []rawProfile) ([]Profile, []FieldError) {
 		errs = append(errs, errs1...)
 		profiles = append(profiles, p)
 	}
-	names := make([]string, 0, len(profiles))
-	for _, p := range profiles {
-		names = append(names, p.Name)
-	}
-	errs = append(errs, uniqueNameErrors(names, "profiles")...)
+	// Profile NAMES are display-only since issue #58 (profiles are keyed
+	// by id), so duplicates are allowed here; destination names stay
+	// unique because they select live objects.
 	if len(profiles) == 0 {
 		errs = append(errs, fieldErr("profiles", "at least one profile is required"))
 	}

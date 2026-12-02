@@ -73,6 +73,33 @@ type ScannerInfo struct {
 	Available bool
 	Name      string
 	Reason    string // panel sentence when unavailable ("Scanning is not installed." / …)
+	State     ScannerState
+}
+
+// ScannerState is the Device tab's honest three-word status (issue #58):
+// the scanner answers ("Ready"), nothing is there ("Not ready"), or the
+// attempt itself failed ("Error"). Unknown shows before the first probe.
+type ScannerState int
+
+const (
+	ScannerUnknown ScannerState = iota
+	ScannerReady
+	ScannerNotReady
+	ScannerError
+)
+
+// StatusLine is the panel word for the state.
+func (st ScannerState) StatusLine() string {
+	switch st {
+	case ScannerReady:
+		return "Ready"
+	case ScannerNotReady:
+		return "Not ready"
+	case ScannerError:
+		return "Error"
+	default:
+		return "Unknown"
+	}
 }
 
 // TriState carries a stage mark: on, off, or the tool is unavailable.
@@ -102,8 +129,9 @@ type Snapshot struct {
 
 	Destinations []string // panel names, config order
 	Destination  string   // selected
-	Profiles     []string
-	Profile      string
+	Profiles     []string // profile display names, display order
+	ProfileID    string   // active profile's stable ID
+	Profile      string   // active profile's display name
 	Sides        scan.Side
 	Pages        scan.PagesIntent
 	Marks        StageMarks
@@ -201,9 +229,21 @@ type Deps struct {
 	// OCRAvailable reports tesseract presence (stage marks: text shows
 	// unavailable without it). Nil means available.
 	OCRAvailable func() bool
-	Now          func() time.Time
-	Log          func(level, msg string)
-	Notify       func() // wakes the panel to re-render; may be called from any goroutine
+	// Profiles persists panel-managed profiles (issue #58). Nil means
+	// profile edits live only for the session.
+	Profiles ProfileStore
+	// DiscoverDevices enumerates attached scanners (Device tab list).
+	// May be nil (the Device tab then shows only the configured device).
+	DiscoverDevices func(ctx context.Context) []DeviceInfo
+	// SelectDevice applies a device choice to the live capture wiring
+	// (and persists it where the deployment wants). May be nil.
+	SelectDeviceFn func(ctx context.Context, name string) error
+	// RestartServices restarts the configured scanner services (Device
+	// tab). May be nil.
+	RestartServices func(ctx context.Context, services []string) []ServiceOutcome
+	Now             func() time.Time
+	Log             func(level, msg string)
+	Notify          func() // wakes the panel to re-render; may be called from any goroutine
 }
 
 // Controller is the screen state machine. Exported methods are safe from
@@ -211,16 +251,18 @@ type Deps struct {
 type Controller struct {
 	mu sync.Mutex
 
-	cfg   *config.Config
-	deps  Deps
-	prof  map[string]*config.Profile // runtime-editable copies (Settings)
-	profs []string                   // profile names, config order
-	dests []string                   // destination names, config order
+	cfg    *config.Config
+	deps   Deps
+	prof   map[string]*config.Profile // runtime-editable copies, keyed by profile ID
+	profs  []string                   // profile IDs, display order
+	labels map[string]string          // profile ID → display name
+	origin map[string]string          // profile ID → "panel" or "yaml:<name>"
+	dests  []string                   // destination names, config order
 
 	screen       Screen
 	settingsOpen bool
 	destName     string
-	profName     string
+	profID       string // active profile (ID; issue #58 keys profiles by UUID)
 	sides        scan.Side
 	pagesIntent  scan.PagesIntent
 	scanner      ScannerInfo
@@ -273,23 +315,46 @@ func New(cfg *config.Config, deps Deps) (*Controller, error) {
 	if len(cfg.Profiles) == 0 || len(cfg.Destinations) == 0 {
 		return nil, errors.New("app: config has no profiles or destinations")
 	}
-	c := &Controller{cfg: cfg, deps: deps, prof: map[string]*config.Profile{}}
+	c := &Controller{cfg: cfg, deps: deps, prof: map[string]*config.Profile{},
+		labels: map[string]string{}, origin: map[string]string{}}
 	c.notifyFn = deps.Notify
 	for i := range cfg.Profiles {
 		p := cfg.Profiles[i]
-		c.prof[p.Name] = &p
-		c.profs = append(c.profs, p.Name)
+		if p.ID == "" {
+			p.ID = newProfileID()
+		}
+		if c.prof[p.ID] != nil {
+			p.ID = newProfileID() // duplicate explicit ids in YAML: never collide
+		}
+		c.prof[p.ID] = &p
+		c.labels[p.ID] = p.Name
+		c.origin[p.ID] = "yaml:" + p.Name
+		c.profs = append(c.profs, p.ID)
 	}
 	for _, d := range cfg.Destinations {
 		c.dests = append(c.dests, d.Name)
 	}
 	c.destName = pickDefault(c.dests, cfg.UI.DefaultDestination)
-	c.profName = pickDefault(c.profs, cfg.UI.DefaultProfile)
+	c.profID = c.pickDefaultProfile(cfg.UI.DefaultProfile)
+	if err := c.applyStoredProfiles(context.Background()); err != nil {
+		return nil, err
+	}
 	c.now = deps.Now
 	if c.now == nil {
 		c.now = time.Now
 	}
 	return c, nil
+}
+
+// pickDefaultProfile maps the configured default (a display name) to a
+// profile ID; unknown names fall back to the first profile.
+func (c *Controller) pickDefaultProfile(want string) string {
+	for _, id := range c.profs {
+		if c.labels[id] == want {
+			return id
+		}
+	}
+	return c.profs[0]
 }
 
 func pickDefault(names []string, want string) string {
@@ -339,14 +404,16 @@ func (c *Controller) SelectDestination(name string) error {
 	return nil
 }
 
-// SelectProfile picks a profile by name (Ready tap).
-func (c *Controller) SelectProfile(name string) error {
+// SelectProfile activates a profile by ID or display name (Ready tap,
+// Profiles-tab Apply). Unknown profiles are refused, never guessed.
+func (c *Controller) SelectProfile(idOrName string) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if !contains(c.profs, name) {
-		return fmt.Errorf("app: unknown profile %q", name)
+	id, ok := c.resolveProfile(idOrName)
+	if !ok {
+		return fmt.Errorf("app: unknown profile %q", idOrName)
 	}
-	c.profName = name
+	c.profID = id
 	c.notify()
 	return nil
 }
@@ -909,8 +976,9 @@ func (c *Controller) Snapshot() Snapshot {
 		SettingsOpen: c.settingsOpen,
 		Destinations: append([]string(nil), c.dests...),
 		Destination:  c.destName,
-		Profiles:     append([]string(nil), c.profs...),
-		Profile:      c.profName,
+		Profiles:     c.profileLabels(),
+		ProfileID:    c.profID,
+		Profile:      c.labels[c.profID],
 		Sides:        c.sides,
 		Pages:        c.pagesIntent,
 		Scanner:      c.scanner,
@@ -1021,9 +1089,17 @@ func (c *Controller) autoOCR() bool {
 
 // --- helpers -------------------------------------------------------------
 
-func (c *Controller) profile() *config.Profile { return c.prof[c.profName] }
+func (c *Controller) profile() *config.Profile { return c.prof[c.profID] }
 
-func (c *Controller) profileByName(name string) *config.Profile { return c.prof[name] }
+// profileByName resolves the FIRST profile whose display name matches
+// (job rows store names; names are display-only since issue #58).
+func (c *Controller) profileByName(name string) *config.Profile {
+	id, ok := c.resolveProfile(name)
+	if !ok {
+		return nil
+	}
+	return c.prof[id]
+}
 
 func (c *Controller) flagOr(v *bool, def bool) bool {
 	if v == nil {

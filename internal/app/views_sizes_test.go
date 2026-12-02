@@ -112,7 +112,15 @@ destinations:
 func TestPageSizesCommonFirstDedupeLabels(t *testing.T) {
 	c := newViewController(t, mixedSizesProfiles)
 	got := c.PageSizes()
-	want := []struct{ label, profile string }{
+	// Chip.Profile carries the profile ID (issue #58); resolve to labels
+	// so the test speaks the person's words.
+	label := map[string]string{}
+	for _, o := range c.ProfileOptions() {
+		label[o.ID] = o.Label
+	}
+	want := []struct {
+		label, profile string
+	}{
 		{"Letter", "Copy"},        // common order first even though config is Card-first
 		{"A4", "PhotoLetter"},     //
 		{"Business card", "Card"}, //
@@ -122,13 +130,13 @@ func TestPageSizesCommonFirstDedupeLabels(t *testing.T) {
 		t.Fatalf("PageSizes = %+v, want %d entries", got, len(want))
 	}
 	for i, w := range want {
-		if got[i].Label != w.label || got[i].Profile != w.profile {
-			t.Errorf("chip %d = %s→%s, want %s→%s", i, got[i].Label, got[i].Profile, w.label, w.profile)
+		if got[i].Label != w.label || label[got[i].Profile] != w.profile {
+			t.Errorf("chip %d = %s→%s, want %s→%s", i, got[i].Label, label[got[i].Profile], w.label, w.profile)
 		}
 	}
 	// CopyGray (same letter size) is deduped: never a second Letter chip.
 	for _, o := range got {
-		if o.Profile == "CopyGray" {
+		if label[o.Profile] == "CopyGray" {
 			t.Error("second profile on the same size must not duplicate the chip")
 		}
 	}
@@ -136,7 +144,7 @@ func TestPageSizesCommonFirstDedupeLabels(t *testing.T) {
 	var sel []string
 	for _, o := range got {
 		if o.Selected {
-			sel = append(sel, o.Profile)
+			sel = append(sel, label[o.Profile])
 		}
 	}
 	if len(sel) != 1 || sel[0] != "Copy" {

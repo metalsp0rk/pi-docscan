@@ -25,7 +25,6 @@ var profileCases = []struct {
 	{"width_mm photo only", "  - name: Photo\n    page_size: photo\n    mode: color\n    resolution: 300\n    width_mm: 100", []string{"width_mm"}},
 	{"width_mm negative", "  - name: Photo\n    page_size: photo\n    mode: color\n    resolution: 300\n    width_mm: 0\n    height_mm: 100", []string{"width_mm"}},
 	{"height_mm negative", "  - name: Photo\n    page_size: photo\n    mode: color\n    resolution: 300\n    width_mm: 100\n    height_mm: 0", []string{"height_mm"}},
-	{"duplicate profile", "  - name: Letter\n    page_size: letter\n    mode: gray\n    resolution: 300\n  - name: Letter\n    page_size: a4\n    mode: gray\n    resolution: 200", []string{"duplicate"}},
 	{"empty profiles", "", []string{"profiles"}},
 }
 

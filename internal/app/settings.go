@@ -9,9 +9,10 @@ import (
 )
 
 // Settings is the gear on Ready, not a fifth scan-path mode (spec § The
-// panel → Settings): it edits choices among things that already exist.
-// Edits are runtime state for the session; creating destinations,
-// profiles, or passwords stays YAML in v1 and is never offered here.
+// panel → Settings). Edits to YAML-defined choices are runtime state for
+// the session (persisted deliberately via UpdateProfile); profile
+// creation and deletion live in profiles.go and never touch the YAML
+// file. Destinations and passwords stay YAML and are never created here.
 
 // OpenSettings shows the gear screen. Scanning from Settings is refused
 // (PressScan requires Ready), so no keyboard or list can leak onto the
@@ -47,14 +48,15 @@ func (c *Controller) SetDefaultDestination(name string) error {
 }
 
 // SetDefaultProfile changes the session default profile.
-func (c *Controller) SetDefaultProfile(name string) error {
+func (c *Controller) SetDefaultProfile(idOrName string) error {
 	c.mu.Lock()
-	if !contains(c.profs, name) {
+	id, ok := c.resolveProfile(idOrName)
+	if !ok {
 		c.mu.Unlock()
-		return fmt.Errorf("app: unknown profile %q", name)
+		return fmt.Errorf("app: unknown profile %q", idOrName)
 	}
-	c.cfg.UI.DefaultProfile = name
-	c.profName = name
+	c.cfg.UI.DefaultProfile = c.labels[id]
+	c.profID = id
 	c.mu.Unlock()
 	c.notify()
 	return nil
@@ -70,13 +72,14 @@ const (
 
 // ToggleProfileStage turns one processing stage on or off for an existing
 // profile (runtime, this session; YAML stays the permanent record).
-func (c *Controller) ToggleProfileStage(profile, stage string, on bool) error {
+func (c *Controller) ToggleProfileStage(idOrProfile, stage string, on bool) error {
 	c.mu.Lock()
-	p := c.profileByName(profile)
-	if p == nil {
+	id, ok := c.resolveProfile(idOrProfile)
+	if !ok {
 		c.mu.Unlock()
-		return fmt.Errorf("app: unknown profile %q", profile)
+		return fmt.Errorf("app: unknown profile %q", idOrProfile)
 	}
+	p := c.prof[id]
 	switch stage {
 	case StageDeskew:
 		v := on
@@ -94,6 +97,7 @@ func (c *Controller) ToggleProfileStage(profile, stage string, on bool) error {
 		c.mu.Unlock()
 		return fmt.Errorf("app: unknown stage %q", stage)
 	}
+	c.persistIfPanel(id)
 	c.mu.Unlock()
 	c.notify()
 	return nil
@@ -102,13 +106,14 @@ func (c *Controller) ToggleProfileStage(profile, stage string, on bool) error {
 // SetProfileSize picks a named page size for an existing profile; mode and
 // resolution take values from short lists (200, 300, 600) — never free
 // numeric entry (spec § Settings).
-func (c *Controller) SetProfileSize(profile, pageSize, mode string, resolution int) error {
+func (c *Controller) SetProfileSize(idOrProfile, pageSize, mode string, resolution int) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	p := c.profileByName(profile)
-	if p == nil {
-		return fmt.Errorf("app: unknown profile %q", profile)
+	id, ok := c.resolveProfile(idOrProfile)
+	if !ok {
+		return fmt.Errorf("app: unknown profile %q", idOrProfile)
 	}
+	p := c.prof[id]
 	switch pageSize {
 	case "letter", "legal", "a4", "a5", "receipt", "card", "photo", "auto":
 	default:
@@ -125,6 +130,7 @@ func (c *Controller) SetProfileSize(profile, pageSize, mode string, resolution i
 		return fmt.Errorf("app: resolution must be 200, 300, or 600; got %d", resolution)
 	}
 	p.PageSize, p.Mode, p.Resolution = pageSize, mode, resolution
+	c.persistIfPanel(id)
 	c.notify()
 	return nil
 }

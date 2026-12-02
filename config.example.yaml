@@ -6,6 +6,8 @@ scanner:
   device: auto            # auto-detect with `scanimage -L`; or a SANE name
   timeout: 120s           # bounds one silent scanimage invocation
   adf_reverses_stack: false
+  services: [saned]       # optional; units "Service restart" restarts
+                          # (systemd or OpenRC). Omit to disable the button.
 
 pipeline:                 # defaults; profiles override
   deskew: true
@@ -14,8 +16,10 @@ pipeline:                 # defaults; profiles override
   ocr_language: eng
   skip_blank_pages: false # duplex blank-skip stays off until proven (spec § Deferred)
 
-profiles:
+profiles:                 # profiles are keyed by UUID; names are display-only
   - name: Letter
+    # id: 3f1a2d0d-0a6b-4d3f-8f0a-1b2c3d4e5f60   # optional stable key; the
+    #   panel assigns and persists one once it Updates a profile
     page_size: letter     # letter|legal|a4|a5|receipt|auto|photo|card
     mode: gray            # color|gray|lineart
     resolution: 300       # 200|300|600

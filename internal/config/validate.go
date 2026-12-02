@@ -49,6 +49,17 @@ func buildScanner(raw *rawScanner) (Scanner, []FieldError) {
 		if raw.ADFReversesStack != nil {
 			s.ADFReversesStack = *raw.ADFReversesStack
 		}
+		for _, name := range raw.Services {
+			n := strings.TrimSpace(name)
+			if n == "" {
+				errs = append(errs, fieldErr("scanner.services", "entries must not be empty"))
+				continue
+			}
+			if !isUnitName(n) {
+				errs = append(errs, fieldErr("scanner.services", fmt.Sprintf("%q is not a valid service name", n)))
+			}
+			s.Services = append(s.Services, n)
+		}
 		if raw.Timeout != nil {
 			d, ok := parseDuration("scanner.timeout", *raw.Timeout, &errs)
 			if ok {
@@ -166,6 +177,14 @@ func buildProfileIdentity(raw rawProfile, field string) (Profile, []FieldError) 
 	} else {
 		p.Name = *name
 	}
+	if raw.ID != nil {
+		id := strings.TrimSpace(*raw.ID)
+		if id != "" && !isUUID(id) {
+			errs = append(errs, fieldErr(field+".id", "must be a UUID when set"))
+		} else {
+			p.ID = id
+		}
+	}
 	if raw.PageSize == nil || strings.TrimSpace(*raw.PageSize) == "" {
 		errs = append(errs, fieldErr(field+".page_size", "is required"))
 	} else {
@@ -231,6 +250,7 @@ func buildProfile(raw rawProfile, idx int) (Profile, []FieldError) {
 	identity, errs := buildProfileIdentity(raw, field)
 	p, errs := buildProfileOverrides(raw, field, identity.PageSize, errs)
 	p.Name = identity.Name
+	p.ID = identity.ID
 	p.Mode = identity.Mode
 	p.Resolution = identity.Resolution
 	return *p, errs
@@ -255,4 +275,41 @@ func photoOverrides(field string, widthMm, heightMm *float64, pageSize string, e
 		errs = append(errs, fieldErr(field+".height_mm", "must be positive"))
 	}
 	return widthMm, heightMm, errs
+}
+
+// isUnitName guards scanner.services entries: systemd/OpenRC unit names
+// are passed to systemctl/rc-service, so keep them to safe characters.
+func isUnitName(s string) bool {
+	if s == "" || len(s) > 128 {
+		return false
+	}
+	for _, r := range s {
+		switch {
+		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9':
+		case r == '-' || r == '_' || r == '.' || r == '@' || r == ':':
+		default:
+			return false
+		}
+	}
+	return true
+}
+
+// isUUID accepts canonical 8-4-4-4-12 hex (case-insensitive).
+func isUUID(s string) bool {
+	if len(s) != 36 {
+		return false
+	}
+	for i, r := range s {
+		switch i {
+		case 8, 13, 18, 23:
+			if r != '-' {
+				return false
+			}
+		default:
+			if !((r >= '0' && r <= '9') || (r >= 'a' && r <= 'f') || (r >= 'A' && r <= 'F')) {
+				return false
+			}
+		}
+	}
+	return true
 }

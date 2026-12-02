@@ -760,9 +760,18 @@ func TestScanRequestMapsProfileOverrides(t *testing.T) {
 	}
 	w, hh := 105.0, 148.0
 	skip := true
-	h.c.prof["Receipt"].WidthMm = &w
-	h.c.prof["Receipt"].HeightMm = &hh
-	h.c.prof["Receipt"].SkipBlankPages = &skip
+	h.c.mu.Lock()
+	recID := ""
+	for id, lab := range h.c.labels {
+		if lab == "Receipt" {
+			recID = id
+			break
+		}
+	}
+	h.c.prof[recID].WidthMm = &w
+	h.c.prof[recID].HeightMm = &hh
+	h.c.prof[recID].SkipBlankPages = &skip
+	h.c.mu.Unlock()
 	if err := h.c.PressScan(context.Background()); err != nil {
 		t.Fatal(err)
 	}
