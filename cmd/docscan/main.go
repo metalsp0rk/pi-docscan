@@ -45,6 +45,7 @@ func run() int {
 		images     = flag.String("images", "", "with --once: directory of page images (png/jpg); empty uses a fixture page")
 		profileSel = flag.String("profile", "", "with --once: profile name (default: ui.default_profile)")
 		destSel    = flag.String("dest", "", "with --once: destination name (default: ui.default_destination)")
+		onceTMO    = flag.Duration("once-timeout", 0, "with --once: bound on the whole run (0 = default 10m; raise on emulated hardware)")
 	)
 	flag.Parse()
 
@@ -162,6 +163,7 @@ func run() int {
 		return runOnce(ctx, ctrl, store, onceOptions{
 			Profile: *profileSel,
 			Dest:    *destSel,
+			Timeout: *onceTMO,
 			Logf:    logf,
 		})
 	}

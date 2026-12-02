@@ -9,6 +9,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -196,6 +197,58 @@ func TestRunOnceSendsToPathDestination(t *testing.T) {
 	}
 	if !bytes.HasPrefix(b, []byte("%PDF-")) {
 		t.Errorf("delivered file %s is not a PDF", pdfs[0])
+	}
+}
+
+// The -once-timeout flag must actually move the bound. A 1ms budget
+// cannot outlive capture on ANY machine, so the run must not deliver
+// or queue. WHICH error channel trips first (db open? capture? send?)
+// is machine-timing-dependent — the deterministic contract is
+// "nothing got delivered", asserted via the exit code set AND the
+// absence of any sent/queued log line. (Without the flag, runOnce
+// hardcodes 10m — the only bound an emulated pipeline can
+// legitimately outrun; the QEMU ladder passes a big one.)
+func TestRunOnceTimeoutOverridePreventsDelivery(t *testing.T) {
+	dir := t.TempDir()
+	share := filepath.Join(dir, "share")
+	if err := os.MkdirAll(share, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	images := filepath.Join(dir, "images")
+	writeSmallPNGs(t, images, 1)
+
+	ctrl, store := onceSetup(t, cfgYAML(dir, fmt.Sprintf(`  - name: Share
+    type: path
+    path: %s/{date}/{name}
+    require_mount: false
+`, share)), images)
+
+	var logs []string
+	code := runOnce(context.Background(), ctrl, store, onceOptions{
+		Dest:    "Share",
+		Timeout: time.Millisecond,
+		Logf:    func(_, msg string) { logs = append(logs, msg) },
+	})
+	if code == 0 /* sent */ || code == exitQueued {
+		t.Fatalf("1ms budget delivered/queued a job (exit %d)", code)
+	}
+	for _, m := range logs {
+		if strings.Contains(m, "sent: job") || strings.Contains(m, "queued: job") {
+			t.Fatalf("1ms budget completed a send: %s", m)
+		}
+	}
+	var delivered int
+	err := filepath.WalkDir(share, func(p string, d fs.DirEntry, err error) error {
+		if err == nil && !d.IsDir() && filepath.Ext(p) == ".pdf" {
+			delivered++
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if delivered != 0 {
+		t.Fatalf("1ms budget delivered %d PDF(s)", delivered)
 	}
 }
 
