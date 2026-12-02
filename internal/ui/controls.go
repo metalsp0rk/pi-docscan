@@ -207,6 +207,7 @@ func (cb *chipBar) layout(th *material.Theme, gtx layout.Context, opts []string,
 // or -1. The Ready page-size block and the Settings short lists share
 // this one grid: the same control, the same cells, everywhere.
 func chipGrid(th *material.Theme, gtx layout.Context, bars []chipBar, opts []string, current string, perRow int, disable bool) (layout.Dimensions, int) {
+
 	rows := (len(opts) + perRow - 1) / perRow
 	if rows == 0 {
 		rows = 1
@@ -229,6 +230,9 @@ func chipGrid(th *material.Theme, gtx layout.Context, bars []chipBar, opts []str
 			if full := gtx.Constraints.Max.X; full > 0 {
 				cell := gtx
 				cell.Constraints.Max.X = full * len(row) / perRow
+				if cell.Constraints.Max.X > full { // never wider than the row
+					cell.Constraints.Max.X = full
+				}
 				d, i := bars[r].layout(th, cell, row, current)
 				if len(row) < perRow && full > d.Size.X {
 					tail := layout.Flex{Axis: layout.Horizontal}
