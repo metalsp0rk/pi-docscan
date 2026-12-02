@@ -19,14 +19,11 @@ const (
 	// separate, never as one connected bar (design standards).
 	chipPad unit.Dp = 2
 
-	// sizePerRow/sizeRowsMax bound the page-size chip block: a tidy 3×2
-	// grid fits the 800×480 panel beside the action column (issue #52,
-	// grid shape per the owner's walk-through). Cells are grid-wide even
-	// on a short row, so one last chip never stretches across the panel.
-	// More than 6 configured sizes is a config smell; the extras stay
-	// reachable in Settings' profile editor.
-	sizePerRow  = 3
-	sizeRowsMax = 2
+	// sizePerRow bounds chip grids (Settings editors): cells are
+	// grid-wide even on a short row, so one last chip never stretches
+	// across the panel. (Ready's page-size grid became the Profile
+	// dropdown in issue #67; the constant serves the editors.)
+	sizePerRow = 3
 )
 
 // layoutReady and the busy (Working) view share one shell (issue #52):
@@ -48,6 +45,9 @@ func (a *App) layoutShell(th *material.Theme, st *panelState, gtx layout.Context
 			pst.destPicker.open = false
 			a.invalidate() // local state: wake the panel
 		})
+		return
+	case pst.profDD.open:
+		a.layoutDropdown(th, gtx, &pst.profDD) // popup over the main display
 		return
 	case pst.queueSheet.open:
 		a.layoutQueueSheet(th, st, gtx)
@@ -77,17 +77,37 @@ func (a *App) layoutShell(th *material.Theme, st *panelState, gtx layout.Context
 	})
 }
 
-// shellChoices: the page-size chips on top, then the two short toggles
-// (issue #52 — everything packs upward; the freed bottom is the status
-// strip's). The old deskew/sharpen/text mark row is gone: it only
-// navigated to Settings, which Settings still does via its own button.
+// shellChoices: the profile selector on top (issue #67: the dropdown
+// REPLACES the page-size chips; one tap opens the popup listing every
+// profile, panel-created ones included), then the two short toggles.
+// The old deskew/sharpen/text mark row is gone: it only navigated to
+// Settings, which Settings still does via its own button.
 func (a *App) shellChoices(th *material.Theme, pst *readyState, gtx layout.Context, snap app.Snapshot, busy bool) layout.Dimensions {
-	sizes := a.ctrl.PageSizes()
 	flex := layout.Flex{Axis: layout.Vertical}
 	children := []layout.FlexChild{
-		layout.Rigid(txt(th, sizeSmallSp, T.faint, "Page size").Layout),
+		layout.Rigid(txt(th, sizeSmallSp, T.faint, "Profile").Layout),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return a.sizeChips(th, pst, gtx, sizes, busy)
+			// One big button naming the chosen profile; the popup
+			// does the rest. Disabled means muted AND drained.
+			return layout.UniformInset(chipPad).Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				label := snap.Profile + "  ›"
+				if busy {
+					return inert(th, gtx, &pst.profPick, label, sizeTitleSp)
+				}
+				d, clicked := tapButtonH(th, gtx, &pst.profPick, label, T.surface, T.text, sizeTitleSp, unit.Dp(64))
+				if clicked {
+					pst.profDD.openWith("Profile", false,
+						profileDropdownOptions(a.ctrl.ProfileOptions()),
+						[]string{a.ctrl.ActiveProfileID()},
+						func(ids []string) {
+							if len(ids) == 1 {
+								_ = a.ctrl.SelectProfile(ids[0])
+							}
+						})
+					a.invalidate()
+				}
+				return d
+			})
 		}),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			return a.toggleRow(th, gtx, "Sides", &pst.sides, busy,
@@ -112,32 +132,6 @@ func (a *App) shellChoices(th *material.Theme, pst *readyState, gtx layout.Conte
 	}
 	return flex.Layout(gtx, children...)
 }
-
-// sizeChips shows the configured page sizes as a chip block: common sizes
-// first (PageSizes' order), up to sizeRowsMax rows of sizePerRow. A chip
-// selects the profile carrying that size.
-func (a *App) sizeChips(th *material.Theme, pst *readyState, gtx layout.Context, sizes []app.PageSizeOption, busy bool) layout.Dimensions {
-	shown := sizes
-	if len(shown) > sizePerRow*len(pst.sizeRows) {
-		shown = shown[:sizePerRow*len(pst.sizeRows)]
-	}
-	opts := make([]string, 0, len(shown))
-	current := ""
-	for _, sz := range shown {
-		opts = append(opts, sz.Label)
-		if sz.Selected {
-			current = sz.Label
-		}
-	}
-	d, i := chipGrid(th, gtx, pst.sizeRows[:], opts, current, sizePerRow, busy)
-	if i >= 0 {
-		_ = a.ctrl.SelectPageSize(shown[i].Size)
-	}
-	return d
-}
-
-// sidesLabel and pagesLabel are the panel's exact spec words; pure so the
-// choice strings are testable.
 func sidesLabel(s scan.Side) string {
 	if s == scan.BothSides {
 		return "Both sides"

@@ -228,7 +228,8 @@ func newPanelState() *panelState {
 type readyState struct {
 	dest, gear, scan, abort, queue widget.Clickable
 	sides, pages                   chipBar
-	sizeRows                       [sizeRowsMax]chipBar
+	profPick                       widget.Clickable
+	profDD                         dropdownState // the Profile popup (issue #67)
 
 	destPicker pickerState
 	queueSheet struct {

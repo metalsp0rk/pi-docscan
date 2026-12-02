@@ -70,6 +70,13 @@ this file changed in the same PR first.
   otherwise a chip row computes a 333k-pixel cell and paints one
   page-wide strip. The Settings geometry test fails on any primary
   run wider than a generous cell.
+- **Popup selectors commit on ✓, not on tap.** A dropdown's rows are
+  *pending* highlights; the ✓ checkbox on the rail commits and the ✕
+  just above it closes with the previous choice untouched (owner
+  spec, issue #67). The rail order is fixed: scroll arrows on top,
+  ✕ then ✓ at the bottom, everything in its own pinned column. The
+  list itself carries no drag claim (the `widget.List` tap-death
+  rule), and a disabled dropdown is muted and drained.
 - **Chrome takes a rail, never an overlay.** Page arrows, spinners,
   and any always-visible control live in a pinned sibling column that
   claims its own width; content lays out beside it. Overlay chrome
