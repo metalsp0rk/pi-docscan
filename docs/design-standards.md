@@ -57,6 +57,13 @@ this file changed in the same PR first.
   an unpinned column with `Flexed` rows measures the whole window and
   starves its siblings to zero. Fixed columns set `Min.X == Max.X`
   before laying children out (`shellActions` pins `scanW`).
+- **Layout never blocks.** The UI reads in-memory state only; anything
+  shell- or hardware-shaped (device enumeration, service restarts,
+  destination tests, scanner probes) runs as an async request with a
+  busy state — for lists that means emptied + spinner + drained
+  controls, fed through the controller's cache. A `scanimage -L` inside
+  a layout pass freezes the whole panel (the Device tab's original
+  sluggishness; `TestDeviceOptionsNeverCallsDepsDirectly` pins it).
 - **`widget.List` gives elements unbounded width.** Anything doing
   width math inside a list must see the viewport width, captured
   outside the list and clamped back in (`settingsScroll`'s `vpW`);

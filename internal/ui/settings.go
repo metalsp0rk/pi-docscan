@@ -468,41 +468,75 @@ func (a *App) deviceStatusCard(th *material.Theme, gtx layout.Context) layout.Di
 }
 
 func (a *App) deviceListCard(th *material.Theme, st *panelState, gtx layout.Context) layout.Dimensions {
+	// Everything here reads the controller's in-memory cache: the tab
+	// cannot stall the panel on scanimage the way the old synchronous
+	// DeviceOptions did (owner report: Device tab sluggish). While a
+	// probe runs the list is empty and a spinner explains it.
 	devs := a.ctrl.DeviceOptions()
+	busy := a.ctrl.DevicesBusy()
 	d := &st.settings.device
 	return settingsCard(th, gtx, "Tap a device to select it", func(gtx layout.Context) layout.Dimensions {
-		if len(devs) == 0 {
-			return txt(th, sizeBodySp, T.faint, "No devices found.").Layout(gtx)
-		}
-		col := layout.Flex{Axis: layout.Vertical, Spacing: layout.SpaceEvenly}
-		children := make([]layout.FlexChild, 0, len(devs))
-		for _, dev := range devs {
-			dev := dev
-			children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				mark, mcol := "", T.faint
-				switch {
-				case dev.Current:
-					mark, mcol = "connected", T.ok
-				case dev.Configured:
-					mark, mcol = "configured", T.primary
-				}
-				dims, clicked := tapRowPadded(gtx, d.clickFor(dev.Name), func(gtx layout.Context) layout.Dimensions {
-					row := layout.Flex{Axis: layout.Horizontal, Spacing: layout.SpaceBetween}
-					return row.Layout(gtx,
-						layout.Rigid(txt(th, sizeBodySp, T.text, dev.Label).Layout),
-						layout.Rigid(txt(th, sizeSmallSp, mcol, mark).Layout),
-					)
-				})
-				if clicked {
-					d.setLine("")
-					if err := a.ctrl.SelectDevice(a.runCtx, dev.Name); err != nil {
-						d.setLine("That device could not be selected.")
+		stack := layout.Stack{Alignment: layout.Center}
+		children := []layout.StackChild{
+			layout.Expanded(func(gtx layout.Context) layout.Dimensions {
+				if len(devs) == 0 {
+					if busy {
+						return layout.Dimensions{Size: image.Point{Y: gtx.Dp(unit.Dp(56))}}
 					}
+					return txt(th, sizeBodySp, T.faint, "No devices found.").Layout(gtx)
 				}
-				return dims
+				col := layout.Flex{Axis: layout.Vertical, Spacing: layout.SpaceEvenly}
+				rows := make([]layout.FlexChild, 0, len(devs))
+				for _, dev := range devs {
+					dev := dev
+					rows = append(rows, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						mark, mcol := "", T.faint
+						switch {
+						case dev.Current:
+							mark, mcol = "connected", T.ok
+						case dev.Configured:
+							mark, mcol = "configured", T.primary
+						}
+						dims, clicked := tapRowPadded(gtx, d.clickFor(dev.Name), func(gtx layout.Context) layout.Dimensions {
+							row := layout.Flex{Axis: layout.Horizontal, Spacing: layout.SpaceBetween}
+							return row.Layout(gtx,
+								layout.Rigid(txt(th, sizeBodySp, T.text, dev.Label).Layout),
+								layout.Rigid(txt(th, sizeSmallSp, mcol, mark).Layout),
+							)
+						})
+						if clicked {
+							if d.isBusy("select") {
+								return dims // drained while applying (design standards)
+							}
+							d.setBusy("select", true)
+							d.setLine("Applying…")
+							go func() {
+								defer func() { d.setBusy("select", false); a.invalidate() }()
+								if err := a.ctrl.SelectDevice(a.runCtx, dev.Name); err != nil {
+									d.setLine("That device could not be selected.")
+								} else {
+									d.setLine("")
+								}
+							}()
+						}
+						return dims
+					}))
+				}
+				return col.Layout(gtx, rows...)
+			}),
+		}
+		if busy {
+			children = append(children, layout.Stacked(func(gtx layout.Context) layout.Dimensions {
+				row := layout.Flex{Axis: layout.Horizontal, Spacing: layout.SpaceEvenly}
+				return row.Layout(gtx,
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						return spinner(gtx, unit.Dp(24), T.primary)
+					}),
+					layout.Rigid(txt(th, sizeBodySp, T.faint, "Searching for devices…").Layout),
+				)
 			}))
 		}
-		return col.Layout(gtx, children...)
+		return stack.Layout(gtx, children...)
 	})
 }
 
@@ -522,6 +556,10 @@ func (a *App) deviceMaintenanceCard(th *material.Theme, st *panelState, gtx layo
 						}
 					}),
 					a.deviceButton(th, d, "rescan", &d.rescan, "Re-scan", func() {
+						// Kick the async list enumeration first (spins
+						// the list immediately), then re-probe the
+						// current scanner; both off the layout thread.
+						a.ctrl.RequestDeviceRefresh(a.runCtx)
 						if err := a.ctrl.RescanScanner(a.runCtx); err != nil {
 							d.setLine("The scanner did not answer.")
 						} else {

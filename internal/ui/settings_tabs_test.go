@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"context"
 	"os"
 	"strings"
 	"sync/atomic"
@@ -334,4 +335,47 @@ func TestSettingsNoScrollWhenContentFits(t *testing.T) {
 	if sst.scrollY != 0 {
 		t.Fatalf("fitting content scrolled to %d", sst.scrollY)
 	}
+}
+
+// waitUntil waits for a non-snapshot condition (device cache state).
+func waitUntil(t *testing.T, what string, cond func() bool) {
+	t.Helper()
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		if cond() {
+			return
+		}
+		time.Sleep(2 * time.Millisecond)
+	}
+	t.Fatal("timeout waiting for " + what)
+}
+
+// The Device tab must read the controller's in-memory cache, never
+// scanimage (owner report: tab sluggish). Pressing Re-scan empties the
+// list and shows the spinner at once; the frame stays responsive; the
+// list repopulates when the (gated, here) probe finishes.
+func TestDeviceTabRescanSpinner(t *testing.T) {
+	h := newHarness(t)
+	openSettings(t, h)
+
+	// Seed the cache: refresh + one token completes one enumeration.
+	h.ctrl.RequestDeviceRefresh(context.Background())
+	h.devGate <- struct{}{}
+	waitUntil(t, "devices seeded", func() bool { return len(h.ctrl.DeviceOptions()) == 1 })
+	h.render()
+
+	h.st.settings.device.rescan.Click()
+	h.render() // the tap-consuming frame must not block on the probe
+	waitUntil(t, "refresh started", func() bool { return h.ctrl.DevicesBusy() })
+	if n := len(h.ctrl.DeviceOptions()); n != 0 {
+		t.Fatalf("the list must empty while probing, got %d entries", n)
+	}
+	h.render() // spinner overlay lays out cleanly
+
+	h.devGate <- struct{}{}
+	waitUntil(t, "probe settled", func() bool { return !h.ctrl.DevicesBusy() })
+	if n := len(h.ctrl.DeviceOptions()); n != 1 {
+		t.Fatalf("cache must repopulate, got %d entries", n)
+	}
+	h.render()
 }
