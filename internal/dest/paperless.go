@@ -421,8 +421,10 @@ func looksTransient(message string) bool {
 // fixed sentences do.
 func sanitizeLog(msg string) string {
 	msg = strings.ReplaceAll(msg, "\n", " ")
-	if len(msg) > 200 {
-		return msg[:200] + "…"
+	// The cap counts RUNES: byte-slicing at 200 can split a multi-byte
+	// rune and emit invalid UTF-8 into the log (issue #47).
+	if r := []rune(msg); len(r) > 200 {
+		return string(r[:200]) + "…"
 	}
 	return msg
 }
