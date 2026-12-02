@@ -1,6 +1,8 @@
 package ui
 
 import (
+	"os"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -283,5 +285,53 @@ func TestQueueSheetBackWakes(t *testing.T) {
 	}
 	if h.st.ready.queueSheet.open {
 		t.Fatal("Back must close the sheet")
+	}
+}
+
+func TestClampScroll(t *testing.T) {
+	if got := clampScroll(50, 300, 480); got != 0 {
+		t.Errorf("fitting content must not scroll: got %d", got)
+	}
+	if got := clampScroll(-5, 4000, 480); got != 0 {
+		t.Errorf("negative clamped to 0, got %d", got)
+	}
+	if got := clampScroll(9999, 1000, 480); got != 520 {
+		t.Errorf("overrun clamped to contentH-vpH, got %d", got)
+	}
+	if got := clampScroll(100, 1000, 480); got != 100 {
+		t.Errorf("in-range kept, got %d", got)
+	}
+}
+
+// The tap-eating bug: widget.List claims any primary press that wobbles
+// past 3dp (gesture.go touchSlop, GrabCmd on Drag) and the grab cancels
+// the button underneath. Settings must therefore carry NO drag-claiming
+// gesture over its content — enforced at the source level, because a
+// headless harness cannot wobble a mouse.
+func TestSettingsContentCarriesNoDragClaim(t *testing.T) {
+	src, err := os.ReadFile("settings.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(src), "widget.List") {
+		t.Fatal("settings must not use widget.List: its drag claim cancels taps (live-report, issue #58). Scroll = wheel filter + page buttons.")
+	}
+}
+
+func TestSettingsNoScrollWhenContentFits(t *testing.T) {
+	h := newHarness(t)
+	openSettings(t, h)
+	sst := &h.st.settings
+	// Fixture content fits the 480-tall viewport.
+	h.render()
+	if sst.contentH > 480 {
+		t.Fatalf("fixture content is %d tall; keep it fitting for this test", sst.contentH)
+	}
+	// Even a page-button click cannot scroll fitting content: the
+	// end-of-frame settle clamps to the measured height.
+	sst.pageDown.Click()
+	h.render()
+	if sst.scrollY != 0 {
+		t.Fatalf("fitting content scrolled to %d", sst.scrollY)
 	}
 }
