@@ -226,7 +226,18 @@ type workingState struct {
 type checkState struct {
 	add, discard, send widget.Clickable
 	remove             []*widget.Clickable
-	strip              widget.List // horizontal thumbnail scroll
+	// strip: horizontal wheel/arrow scroller (no drag claim; see
+	// scrollArea's doc in settings.go).
+	strip stripScroll
+}
+
+// stripScroll carries the Check strip's drag-free scroll state: wheel
+// (either axis: a mouse wheel scrolls Y over a horizontal strip) plus
+// the ◀▶ page buttons.
+type stripScroll struct {
+	offX, contentW int
+	tag            *scrollArea
+	left, right    widget.Clickable
 }
 
 // pickerState is a full-screen single-column choice list (Ready destination

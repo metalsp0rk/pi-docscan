@@ -4,7 +4,11 @@ import (
 	"image"
 	"strings"
 
+	"gioui.org/io/event"
+	"gioui.org/io/pointer"
 	"gioui.org/layout"
+	"gioui.org/op"
+	"gioui.org/op/clip"
 	"gioui.org/unit"
 	"gioui.org/widget"
 	"gioui.org/widget/material"
@@ -178,44 +182,124 @@ func (a *App) layoutCheck(th *material.Theme, st *panelState, gtx layout.Context
 	})
 }
 
-// thumbsStrip scrolls page thumbnails horizontally in order; each carries
-// its number and a remove button.
+// thumbsStrip lays page thumbnails horizontally in order; each carries
+// its number and a remove button. Scroll is wheel/trackpad plus ◀▶ page
+// buttons — deliberately NO dragging list: a drag claim over the strip
+// (3dp slop, then pointer grab) cancels the remove buttons underneath,
+// exactly the Settings tap-death.
 func (a *App) thumbsStrip(th *material.Theme, st *panelState, cst *checkState, gtx layout.Context, snap app.Snapshot) layout.Dimensions {
 	cardW := gtx.Dp(unit.Dp(150))
 	box := image.Point{X: cardW - gtx.Dp(unit.Dp(28)), Y: clamp(gtx.Constraints.Max.Y-gtx.Dp(unit.Dp(80)), 0) - gtx.Dp(unit.Dp(16))}
 	if box.Y < 24 {
 		box.Y = 24
 	}
-	lst := &st.check.strip
-	return lst.Layout(gtx, len(snap.CheckPages), func(gtx layout.Context, i int) layout.Dimensions {
-		pg := snap.CheckPages[i]
-		gtx.Constraints.Min.X = cardW
-		return layout.Inset{Top: unit.Dp(4), Right: unit.Dp(8)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-			return panelBlock(gtx, T.surface, func(gtx layout.Context) layout.Dimensions {
-				col := layout.Flex{Axis: layout.Vertical, Alignment: layout.Middle}
-				dims := col.Layout(gtx,
-					layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-						return st.thumbWidget(gtx, pg.Path, box)
-					}),
-					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						row := layout.Flex{Axis: layout.Horizontal, Spacing: layout.SpaceBetween}
-						d := row.Layout(gtx,
-							layout.Rigid(txt(th, sizeSmallSp, T.text, itoa(pg.Number)).Layout),
-							layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-								d, clicked := tapButton(th, gtx, cst.remove[i], "×", T.surface, T.danger, sizeBodySp)
-								if clicked {
-									_ = a.ctrl.RemovePage(pg.Number)
-								}
-								return d
-							}),
-						)
-						return d
-					}),
-				)
-				return dims
-			})
+	vpW, vpH := gtx.Constraints.Max.X, gtx.Constraints.Max.Y
+	if vpW <= 0 {
+		return layout.Dimensions{}
+	}
+	ss := &st.check.strip
+	if ss.tag == nil {
+		ss.tag = new(scrollArea)
+	}
+	for {
+		e, ok := gtx.Event(pointer.Filter{
+			Target:  ss.tag,
+			Kinds:   pointer.Scroll,
+			ScrollX: pointer.ScrollRange{Min: -1 << 20, Max: 1 << 20},
+			ScrollY: pointer.ScrollRange{Min: -1 << 20, Max: 1 << 20},
 		})
-	})
+		if !ok {
+			break
+		}
+		if pe, ok := e.(pointer.Event); ok {
+			// A mouse wheel over a horizontal strip: fold Y into X.
+			ss.offX = clampScroll(ss.offX+int(pe.Scroll.X)+int(pe.Scroll.Y), ss.contentW, vpW)
+		}
+	}
+	overflows := ss.contentW-vpW > 0
+	contentW := 0
+	stack := layout.Stack{Alignment: layout.W}
+	children := []layout.StackChild{
+		layout.Expanded(func(gtx layout.Context) layout.Dimensions {
+			event.Op(gtx.Ops, ss.tag)
+			return layout.Dimensions{Size: gtx.Constraints.Min}
+		}),
+		layout.Stacked(func(gtx layout.Context) layout.Dimensions {
+			gtx.Constraints.Max.X = 1 << 20
+			trans := op.Offset(image.Pt(-ss.offX, 0)).Push(gtx.Ops)
+			row := layout.Flex{Axis: layout.Horizontal}
+			kids := make([]layout.FlexChild, 0, len(snap.CheckPages))
+			for i, pg := range snap.CheckPages {
+				i, pg := i, pg
+				kids = append(kids, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					gtx.Constraints.Min.X = cardW
+					return layout.Inset{Top: unit.Dp(4), Right: unit.Dp(8)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+						return panelBlock(gtx, T.surface, func(gtx layout.Context) layout.Dimensions {
+							col := layout.Flex{Axis: layout.Vertical, Alignment: layout.Middle}
+							dims := col.Layout(gtx,
+								layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+									return st.thumbWidget(gtx, pg.Path, box)
+								}),
+								layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+									row := layout.Flex{Axis: layout.Horizontal, Spacing: layout.SpaceBetween}
+									d := row.Layout(gtx,
+										layout.Rigid(txt(th, sizeSmallSp, T.text, itoa(pg.Number)).Layout),
+										layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+											d, clicked := tapButton(th, gtx, cst.remove[i], "\u00d7", T.surface, T.danger, sizeBodySp)
+											if clicked {
+												_ = a.ctrl.RemovePage(pg.Number)
+											}
+											return d
+										}),
+									)
+									return d
+								}),
+							)
+							return dims
+						})
+					})
+				}))
+			}
+			d := row.Layout(gtx, kids...)
+			trans.Pop()
+			contentW = d.Size.X
+			return d
+		}),
+	}
+	if overflows {
+		children = append(children,
+			layout.Expanded(func(gtx layout.Context) layout.Dimensions {
+				return layout.W.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+					return layout.UniformInset(unit.Dp(8)).Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+						d, clicked := tapButtonH(th, gtx, &ss.left, "\u25c0", T.surface, T.text, sizeBodySp, 44)
+						if clicked {
+							ss.offX = clampScroll(ss.offX-(vpW*4)/5, ss.contentW, vpW)
+							a.invalidate()
+						}
+						return d
+					})
+				})
+			}),
+			layout.Expanded(func(gtx layout.Context) layout.Dimensions {
+				return layout.E.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+					return layout.UniformInset(unit.Dp(8)).Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+						d, clicked := tapButtonH(th, gtx, &ss.right, "\u25b6", T.surface, T.text, sizeBodySp, 44)
+						if clicked {
+							ss.offX = clampScroll(ss.offX+(vpW*4)/5, ss.contentW, vpW)
+							a.invalidate()
+						}
+						return d
+					})
+				})
+			}),
+		)
+	}
+	area := clip.Rect{Max: image.Pt(vpW, vpH)}.Push(gtx.Ops)
+	stack.Layout(gtx, children...)
+	area.Pop()
+	ss.contentW = contentW
+	ss.offX = clampScroll(ss.offX, contentW, vpW)
+	return layout.Dimensions{Size: gtx.Constraints.Min}
 }
 
 // layoutSent: one line, then auto-return; a non-retryable failure waits for

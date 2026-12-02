@@ -2,13 +2,18 @@ package ui
 
 import (
 	"fmt"
+	"image"
 	"sort"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
 
+	"gioui.org/io/event"
+	"gioui.org/io/pointer"
 	"gioui.org/layout"
+	"gioui.org/op"
+	"gioui.org/op/clip"
 	"gioui.org/unit"
 	"gioui.org/widget"
 	"gioui.org/widget/material"
@@ -31,8 +36,17 @@ const (
 var tabNames = []string{"Device", "Pipeline", "Destinations", "Profiles"}
 
 type settingsState struct {
-	list widget.List
 	back widget.Clickable
+
+	// Scroll state WITHOUT a drag gesture (see settingsScroll):
+	// wheel/trackpad offset, page buttons, last frame's measured
+	// content height. scrollTag is the wheel hit-area's event tag.
+	scrollY          int
+	contentH         int
+	lastTab          int
+	lastOptsFor      string
+	scrollTag        *scrollArea
+	pageUp, pageDown widget.Clickable
 
 	// Tab bar: one row of four fixed-width cells (design standards:
 	// chipGrid, the same control everywhere).
@@ -44,6 +58,15 @@ type settingsState struct {
 	dests    settingsDestState
 	profiles settingsProfileState
 }
+
+// scrollArea is the Settings viewport's wheel-scroll event tag. It
+// filters ONLY pointer.Scroll. A drag-claiming gesture over the content
+// area — the scrolling list it replaced — grabs any pointer that
+// wobbles past 3dp mid-press (gesture.go: touchSlop=3, then GrabCmd)
+// and the grab cancels the button underneath: taps vanish on mouse
+// wobble and on EVERY touch press. A scroll-only filter never claims
+// presses, so taps belong to the buttons alone.
+type scrollArea struct{}
 
 // --- tab state -------------------------------------------------------------
 
@@ -298,18 +321,124 @@ func (a *App) tabCards(th *material.Theme, st *panelState) []layout.Widget {
 
 func (a *App) settingsScroll(th *material.Theme, st *panelState, gtx layout.Context) layout.Dimensions {
 	sst := &st.settings
-	cards := a.tabCards(th, st)
-	// widget.List hands elements UNBOUNDED constraints (both axes). Any
-	// element that does width math (chipGrid!) must see the viewport
-	// width, not 999972 — that overflow once painted every chip row as
-	// one full-width strip. Capture the bounded width OUTSIDE the list.
-	vpW := gtx.Constraints.Max.X
-	return sst.list.Layout(gtx, len(cards), func(gtx layout.Context, i int) layout.Dimensions {
-		if gtx.Constraints.Max.X <= 0 || gtx.Constraints.Max.X > vpW {
-			gtx.Constraints.Max.X = vpW
+	if sst.scrollTag == nil {
+		sst.scrollTag = new(scrollArea)
+	}
+	vpW, vpH := gtx.Constraints.Max.X, gtx.Constraints.Max.Y
+	if vpW <= 0 || vpH <= 0 {
+		return layout.Dimensions{}
+	}
+	// A new tab or sub-menu starts at the top of its own content.
+	if sst.tab != sst.lastTab || sst.pipeline.optsFor != sst.lastOptsFor {
+		sst.lastTab, sst.lastOptsFor = sst.tab, sst.pipeline.optsFor
+		sst.scrollY = 0
+	}
+	// Wheel / trackpad only. Scroll events arrive WITH the gesture (a
+	// frame is scheduled anyway); drag-scrolling is deliberately absent
+	// — the drag claim is what used to eat the taps — and touch scrolls
+	// with the page buttons below.
+	for {
+		e, ok := gtx.Event(pointer.Filter{
+			Target:  sst.scrollTag,
+			Kinds:   pointer.Scroll,
+			ScrollY: pointer.ScrollRange{Min: -1 << 20, Max: 1 << 20},
+		})
+		if !ok {
+			break
 		}
-		return layout.Inset{Top: unit.Dp(6)}.Layout(gtx, cards[i])
-	})
+		if pe, ok := e.(pointer.Event); ok {
+			sst.scrollY += int(pe.Scroll.Y)
+		}
+	}
+	// Clamp with last frame's content height (stable layouts make the
+	// one-frame lag invisible; measuring first would double every
+	// card's layout work).
+	sst.scrollY = clampScroll(sst.scrollY, sst.contentH, vpH)
+	overflows := sst.contentH-vpH > 0
+	cards := a.tabCards(th, st)
+
+	contentH := 0
+	stack := layout.Stack{Alignment: layout.N}
+	children := []layout.StackChild{
+		// Wheel hit-area: the whole viewport, registered in viewport
+		// space (not the translated content), bottom of the z-order.
+		layout.Expanded(func(gtx layout.Context) layout.Dimensions {
+			event.Op(gtx.Ops, sst.scrollTag)
+			return layout.Dimensions{Size: gtx.Constraints.Min}
+		}),
+		layout.Stacked(func(gtx layout.Context) layout.Dimensions {
+			gtx.Constraints.Min.X = vpW
+			gtx.Constraints.Max.X = vpW
+			gtx.Constraints.Max.Y = 1 << 20
+			trans := op.Offset(image.Pt(0, -sst.scrollY)).Push(gtx.Ops)
+			col := layout.Flex{Axis: layout.Vertical}
+			kids := make([]layout.FlexChild, 0, len(cards))
+			for _, c := range cards {
+				c := c
+				kids = append(kids, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					return layout.Inset{Top: unit.Dp(6)}.Layout(gtx, c)
+				}))
+			}
+			d := col.Layout(gtx, kids...)
+			trans.Pop()
+			contentH = d.Size.Y
+			return d
+		}),
+	}
+	if overflows {
+		children = append(children,
+			layout.Expanded(func(gtx layout.Context) layout.Dimensions {
+				return layout.NE.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+					return layout.UniformInset(unit.Dp(8)).Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+						d, clicked := tapButtonH(th, gtx, &sst.pageUp, "\u25b2", T.surface, T.text, sizeBodySp, 44)
+						if clicked {
+							sst.scrollY = clampScroll(sst.scrollY-(vpH*4)/5, sst.contentH, vpH)
+							a.invalidate()
+						}
+						return d
+					})
+				})
+			}),
+			layout.Expanded(func(gtx layout.Context) layout.Dimensions {
+				return layout.SE.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+					return layout.UniformInset(unit.Dp(8)).Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+						d, clicked := tapButtonH(th, gtx, &sst.pageDown, "\u25bc", T.surface, T.text, sizeBodySp, 44)
+						if clicked {
+							sst.scrollY = clampScroll(sst.scrollY+(vpH*4)/5, sst.contentH, vpH)
+							a.invalidate()
+						}
+						return d
+					})
+				})
+			}),
+		)
+	}
+	// clip the stack to the viewport: tall content must not paint over
+	// the tab bar, and hit areas outside the viewport must not exist.
+	area := clip.Rect{Max: image.Pt(vpW, vpH)}.Push(gtx.Ops)
+	stack.Layout(gtx, children...)
+	area.Pop()
+	sst.contentH = contentH
+	// A page-button tap may overshoot a content height measured this
+	// frame; settle it immediately.
+	sst.scrollY = clampScroll(sst.scrollY, contentH, vpH)
+	return layout.Dimensions{Size: gtx.Constraints.Min}
+}
+
+// clampScroll confines an offset to [0, contentH-vpH]; content that
+// fits never scrolls at all.
+func clampScroll(off, contentH, vpH int) int {
+	maxOff := contentH - vpH
+	if maxOff < 0 {
+		maxOff = 0
+	}
+	if off < 0 {
+		return 0
+	}
+	if off > maxOff {
+		return maxOff
+	}
+	return off
 }
 
 // --- device tab ----------------------------------------------------------------
