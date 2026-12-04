@@ -739,7 +739,15 @@ Runtime packages, installed by the distro, not vendored:
 
 No container image is built. No Dockerfile is added "for convenience." Packaging is a tarball of the binary plus the `init/` scripts, or a distro package later. The tarball is enough for v1.
 
-Fonts: Gio needs to draw text. Ship one open font in the repository and load it from disk next to the binary or from `/usr/share/docscan/fonts`. Do not depend on fontconfig finding a suitable face. A missing font is a startup error, not a fallback to an unreadable default.
+Fonts: Gio needs to draw text. Ship one open font in the repository —
+`fonts/DejaVuSans.ttf`, one face, its license bundled beside it — and
+load it from disk next to the binary or from `/usr/share/docscan/fonts`.
+Do not depend on fontconfig finding a suitable face. A missing font is a
+startup error, not a fallback to an unreadable default. The shipped face
+must cover every glyph the panel draws: Gio paints missing glyphs as
+`.notdef` silently, so tests pin each runtime rune's presence in the
+shipped font's cmap (issue #88), and image builds verify the installed
+font byte-matches the repository copy (§ Appliance image → Contents).
 
 ## Appliance image
 
@@ -760,8 +768,9 @@ v1. A distro package stays deferred (§ Deferred); the image consumes
 the tarball, which does not change that.
 
 **Contents.** The tarball's files at the § Accounts and paths
-locations; the panel font at `/usr/share/docscan/fonts`; the
-`init/openrc` units; the runtime packages from the § Build and
+locations; the panel font at `/usr/share/docscan/fonts`, its installed
+bytes verified against the repository copy at build time (issue #88);
+the `init/openrc` units; the runtime packages from the § Build and
 install table, pinned by version; nothing else. No container image,
 no Dockerfile (§ Build and install). Scanner driver code — which is
 always a SANE backend, never an SDK linked into the app

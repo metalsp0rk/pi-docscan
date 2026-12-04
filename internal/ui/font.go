@@ -15,9 +15,11 @@ import (
 )
 
 // FontFileName is the single shipped panel font (spec § Build and install
-// → Fonts). One open face in the repository: Liberation Sans Regular,
-// OFL 1.1, license bundled in fonts/.
-const FontFileName = "LiberationSans-Regular.ttf"
+// → Fonts). One open face in the repository: DejaVu Sans Regular 2.37,
+// chosen for full coverage of every glyph the panel draws (issue #88),
+// license bundled in fonts/. The cmap coverage guard lives in
+// font_glyphs_test.go.
+const FontFileName = "DejaVuSans.ttf"
 
 // SystemFontsDir is the packaged install location for the panel font.
 const SystemFontsDir = "/usr/share/docscan/fonts"

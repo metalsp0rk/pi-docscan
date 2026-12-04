@@ -20,7 +20,7 @@ staged_for() { # <arch> <libc>
 	chmod 0755 "$stage/bin/docscan"
 	cp -R init "$stage/init"
 	cp config.example.yaml "$stage/share/docscan/config.example.yaml"
-	cp fonts/LiberationSans-Regular.ttf fonts/LICENSE-OFL-1.1.txt "$stage/share/docscan/fonts/"
+	cp fonts/DejaVuSans.ttf fonts/LICENSE-DejaVu.txt "$stage/share/docscan/fonts/"
 	cp LICENSE "$stage/LICENSE" 2>/dev/null || true
 	cp README.md "$stage/README.md"
 
@@ -37,7 +37,7 @@ seatd group name from your distro's seatd package (often \`seat\`).
     install -m 0600 -o docscan /dev/null /etc/docscan/environment   # then put the token in
     install -m 0755 bin/docscan /usr/bin/docscan
     install -d -m 0755 /usr/share/docscan/fonts
-    install -m 0644 share/docscan/fonts/LiberationSans-Regular.ttf /usr/share/docscan/fonts/
+    install -m 0644 share/docscan/fonts/DejaVuSans.ttf /usr/share/docscan/fonts/
 
 Install the init/systemd/* units (or init/openrc/* + /etc/conf.d/docscan),
 then enable seatd and docscan. Read init/README-free comments in the units
