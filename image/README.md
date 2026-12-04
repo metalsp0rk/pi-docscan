@@ -54,6 +54,60 @@ group name rather than hardcoding it, per § Seat), installs the
 service) grows p2 + `resize2fs` online and prints the honest state
 line on tty1; it can never boot-loop.
 
+## Network control (#69 — the image half)
+
+The panel talks to NetworkManager through `nmcli`, always under
+`sudo -n` — the same shell-out stance the app already takes toward
+`scanimage` and `tesseract`. That needs three things in the image, and
+the `networkmanager` package alone provides none of them:
+
+- **The packages** (`packages.txt`, reasons inline in that file):
+  `networkmanager-openrc` owns `/etc/init.d/networkmanager` — until now
+  it arrived only implicitly via an apk `install-if` trigger, and the
+  pins' "EXACTLY these" policy means the init script is pinned, not
+  triggered; `networkmanager-cli` is `/usr/bin/nmcli`, which no trigger
+  ever pulled — `nmcli` was simply absent from the image; `networkmanager-wifi` is the Wi-Fi device plugin at
+  `/usr/lib/NetworkManager/<nm-version>/libnm-device-plugin-wifi.so`;
+  `wireless-regdb` is the regulatory DB (and the reason that plugin's
+  trigger would ever have fired); `wpa_supplicant` provides
+  `nm-wifi-backend`, without which NM cannot talk to a wlan; and `sudo`
+  enforces the rule below.
+- **The sudoers contract** `/etc/sudoers.d/docscan` — mode `0440`,
+  `root:root`, re-written from the canonical text in `provision.sh` on
+  every run, so it is provision-owned: a hand-edit can be restored but
+  never widened. It lets `docscan` run, without a password, EXACTLY the
+  argv shapes the app uses: the status/device/list reads, `radio wifi
+  on|off`, and `connection up|down uuid <uuid>` where the wildcard class
+  is `[0-9a-f-]*` — hex and dash only, so it cannot grow into a path, a
+  flag or a separator (the app validates the uuid shape too). `nmcli`
+  then runs as uid 0, which NetworkManager always authorizes: this
+  narrow, statically verifiable rule is the enforcement we ship, not
+  polkit (Alpine builds NM with polkit on, but the shipped distro rule
+  grants `settings.modify.system` only to `plugdev`, and a `nologin`
+  service started by an init script has no login session for polkit to
+  authorize against). Provisioning also ensures `/etc/sudoers` carries an
+  `@includedir /etc/sudoers.d` — Alpine's stock file may have none, in
+  which case the file above is simply never read — appending that one
+  line and otherwise leaving the operator's file alone, and **every**
+  sudoers write is validated with `visudo -cf` before it lands: a
+  syntactically broken sudoers file locks out every sudo user, so an
+  invalid rule is a hard provision failure, never an installed file.
+- **NM's own secret store**: `/etc/NetworkManager/system-connections`,
+  created `0700 root:root` with mode and owner re-asserted on every run.
+  Wi-Fi PSKs live only there, in NM-managed `0600` keyfiles — never in
+  `/etc/docscan`, never in a process argument, never read or written by
+  the app (spec § Security).
+
+**Operator note.** Once NetworkManager already knows a network, the panel
+can toggle Wi-Fi and connect to or disconnect from the stored
+connections. The first secret for a brand-new SSID still needs an
+operator channel until the panel supports secret entry: SSH in on a
+**dev** image, or place a keyfile in
+`/etc/NetworkManager/system-connections` by whatever means the
+deployment already uses (`nmcli --ask connection add` does it
+interactively). The panel never asks for a password, and the appliance
+never puts one in argv.
+
 ## Secrets discipline
 
 The build **refuses to emit** an image whose TEXT files contain
@@ -74,7 +128,11 @@ where operator mistakes live.
 
 `packages.txt` pins every runtime package to a live-verified
 `name=version` for the pinned Alpine series; refresh deliberately and
-say so in the PR. Add-ons: `packages-dev.txt` (dev),
+say so in the PR. The network-control additions (`networkmanager-openrc`,
+`-cli`, `-wifi`, `wireless-regdb`, `wpa_supplicant`, `sudo`; verified
+against the v3.22 repos 2026-12-04) carry their reasons in the file —
+`networkmanager` by itself installs neither `nmcli` nor the Wi-Fi plugin.
+Add-ons: `packages-dev.txt` (dev),
 `packages-shares.txt` (`WITH_SHARES=1`), `packages-driver.txt`
 (**empty on purpose** — the #78 driver decision fills it, see spec
 § Appliance image → Scanner drivers on arm64). The APK signing key
@@ -102,7 +160,12 @@ image/qemu-test.sh --tier L3    # + the fixture pipeline inside the VM
 `--tier L1`: `verify.sh`'s static layer, then a **live chroot** in the
 emulated container — the shipped binary executes (this tier found the
 missing Gio wayland/EGL runtime pins), runlevels and ownership read
-through a real filesystem.
+through a real filesystem. The network-control contract is checked twice:
+the static layer asserts `/usr/bin/nmcli`, `/usr/sbin/wpa_supplicant`,
+NM's versioned Wi-Fi plugin path and `/etc/sudoers.d/docscan`
+(`0440`, `0:0`) through `debugfs`; the live layer re-reads the same files
+on the mounted rootfs and greps the sudoers rule for `nmcli`, so a rule
+that ships without the contract fails here.
 
 `--tier L2`: a **real kernel boot** of the image's rootfs — qemu
 `-M virt` + EDK2 (OVMF pflash) + GRUB + virtio-blk. That chain is
@@ -118,7 +181,12 @@ cannot see a virt disk. Inside the VM the generic `linux-virt` kernel
 (alpine package, modules copied in at staging time) boots OUR rootfs:
 OpenRC reaches multi-user, `seatd`/`dbus`/`networkmanager` start, and
 the panel's failure is asserted to be **display-shaped only** (no GPU
-in qemu).
+in qemu). The same boot runs the **priv-smoke**: as `docscan`,
+`sudo -n /usr/bin/nmcli -t radio wifi` must exit 0 — the whole #69 chain,
+unprivileged user → the sudoers rule → NetworkManager answering, on a
+real boot. QEMU has no wlan, so a clean `disabled` is a pass: the path is
+under test, not the radio state. `assert_report` fails the tier on a
+missing or failed `priv-smoke` line.
 
 `--tier L3`: L2's boot plus the full pipeline in-guest: SANE
 enumeration (`scanimage -L` runs clean; device *presence* is hardware

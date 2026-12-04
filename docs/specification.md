@@ -699,6 +699,9 @@ Runtime packages, installed by the distro, not vendored:
 | sane-backends, which provides `scanimage` | yes, for scanning | Capture. |
 | SANE `net:` frontend to a driver sidecar | no | Only on arm64 appliances, for a scanner whose vendor driver is x86-only (§ Appliance image). Still one `scanimage` to the app. |
 | tesseract and language data | no | OCR stage. |
+| NetworkManager: `networkmanager` plus its `openrc`, `cli` and `wifi` subpackages | yes, on the appliance image | The image's network manager, and what the panel's network control (#69) talks to through `nmcli`. The subpackages are not optional: the base package installs no `nmcli`, no Wi-Fi device plugin, and no init script. |
+| wpa_supplicant, wireless-regdb | yes, on the appliance image | `nm-wifi-backend` — NM's only route to a wlan — and the regulatory database the Wi-Fi plugin needs. |
+| sudo | yes, on the appliance image | Runs the panel's narrow `nmcli` argv set as root (§ Appliance image → First boot). The narrow sudoers rule, not polkit, is the enforcement this product ships (§ Security). |
 | cifs-utils, nfs-utils | no | Only if a share destination is mounted by this host. |
 
 No container image is built. No Dockerfile is added "for convenience." Packaging is a tarball of the binary plus the `init/` scripts, or a distro package later. The tarball is enough for v1.
@@ -748,8 +751,11 @@ with a per-build random password printed to the build log only.
 **Release** builds ship `sshd` disabled and account passwords locked
 until the operator provisions them. Panel-side SSH and network
 control is the #69–#71 stretch; the image contract does not wait for
-it. NetworkManager is the image's network manager so that stretch
-can land later without an OS change.
+it. NetworkManager is the image's network manager: its `openrc`, `cli`
+and `wifi` subpackages, `wpa_supplicant`, `wireless-regdb` and the
+narrow `sudoers` rule that the panel's `nmcli` argv runs under
+(§ Security) all ship in the image, so #69's app PR lands with no OS
+change; the panel-side control itself is that PR.
 
 **Updates.** v1 is re-image: write a new card, swap the card. No A/B
 partitions, no OTA. The partition layout puts `/etc/docscan`,

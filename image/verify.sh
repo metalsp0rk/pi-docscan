@@ -69,6 +69,21 @@ debugfs -R "stat /etc/docscan/config.yaml" "$TMP/p2" 2>/dev/null | grep -q 'Mode
 	&& ok "config.yaml is 0640" || bad "config.yaml mode wrong"
 debugfs -R "stat /usr/bin/docscan" "$TMP/p2" 2>/dev/null | grep -q 'Mode.*0755' \
 	&& ok "binary 0755" || bad "binary mode wrong"
+# Network control (#69): the packages NM needs in order to manage a wlan,
+# and the sudo rule the panel's nmcli runs under. nmcli missing was the
+# whole bug — the `networkmanager` package alone does not install it.
+exists /usr/bin/nmcli && ok "nmcli present (networkmanager-cli)" || bad "/usr/bin/nmcli missing"
+exists /usr/sbin/wpa_supplicant && ok "wpa_supplicant present (NM's wifi backend)" \
+	|| bad "/usr/sbin/wpa_supplicant missing"
+# This path is NM-versioned BY DESIGN: it bumps together with the
+# networkmanager pins, so a miss here is a BUILD-TIME SIGNAL that the pins
+# moved and this check must move with them — not an accident to paper over
+# with a glob.
+exists /usr/lib/NetworkManager/1.52.1/libnm-device-plugin-wifi.so \
+	&& ok "NM wifi device plugin present" || bad "NM wifi plugin missing (path tracks the NM pin)"
+exists /etc/sudoers.d/docscan && ok "sudoers rule installed" || bad "/etc/sudoers.d/docscan missing"
+debugfs -R "stat /etc/sudoers.d/docscan" "$TMP/p2" 2>/dev/null | grep -q 'Mode.*0440' \
+	&& ok "sudoers rule is 0440" || bad "sudoers rule mode wrong"
 
 echo "== ownership (numeric: uid names come from the image's own passwd)"
 DS_UID=$(debugfs -R "cat /etc/passwd" "$TMP/p2" 2>/dev/null | awk -F: '$1=="docscan"{print $3; exit}')
@@ -80,7 +95,7 @@ DS_GID=$(debugfs -R "cat /etc/group" "$TMP/p2" 2>/dev/null | awk -F: '$1=="docsc
 ownn(){ debugfs -R "stat $1" "$TMP/p2" 2>/dev/null | awk '
 	/User: /{ for (i = 1; i < NF; i++) { if ($i == "User:") u = $(i+1); if ($i == "Group:") g = $(i+1) } }
 	END{ print u":"g }'; }
-for pair in "/var/spool/docscan $DS_UID:$DS_GID" "/var/lib/docscan $DS_UID:$DS_GID" "/etc/docscan/environment $DS_UID:$DS_GID" "/etc/docscan/config.yaml 0:$DS_GID" "/usr/bin/docscan 0:0"; do
+for pair in "/var/spool/docscan $DS_UID:$DS_GID" "/var/lib/docscan $DS_UID:$DS_GID" "/etc/docscan/environment $DS_UID:$DS_GID" "/etc/docscan/config.yaml 0:$DS_GID" "/usr/bin/docscan 0:0" "/etc/sudoers.d/docscan 0:0"; do
 	set -- $pair
 	got=$(ownn "$1")
 	[ "$got" = "$2" ] && ok "$1 owned $2" || bad "$1 owned $got (want $2)"

@@ -121,6 +121,73 @@ rc-update add docscan default 2>/dev/null || true
 # docscan-mount stays installed and ENABLED-BY-CHOICE (optional oneshot,
 # spec § Mounts): enabling it is an operator decision, not a default.
 
+# --- the panel's narrow network contract (#69, spec § Security) -------------
+# The panel controls the network by shelling out to nmcli under `sudo -n`,
+# the same stance the app already takes toward scanimage and tesseract.
+# Two facts make this a provisioning step rather than a package step:
+# Alpine's stock /etc/sudoers may carry NO includedir directive at all (a
+# file dropped into /etc/sudoers.d is then simply never read), and a syntax
+# error in ANY sudoers file locks out every sudo user on the machine — so
+# the rule is written to a temp, validated, and only then installed.
+install -d -m 0755 /etc/sudoers.d
+if ! grep -qsE '^[#@]includedir[[:space:]]+/etc/sudoers\.d' /etc/sudoers; then
+	# Both spellings count: `@includedir` is current sudo, `#includedir`
+	# is the legacy directive (a real directive, not a comment).
+	[ -f /etc/sudoers ] || die "/etc/sudoers missing — sudo is pinned in packages.txt, so this rootfs is wrong"
+	printf '%s\n' '@includedir /etc/sudoers.d' >>/etc/sudoers
+	say "appended @includedir /etc/sudoers.d to /etc/sudoers (that one line; the file is the operator's)"
+fi
+# The rule file is PROVISION-OWNED, not operator-owned (unlike config.yaml
+# and environment): the canonical argv contract is re-written from this
+# heredoc on every run, so a hand-edit can be restored but never widened.
+# The uuid wildcard class is hex+dash only — it cannot grow into a path, a
+# flag or a separator; the app validates the uuid shape before exec too.
+SUDOERS_TMP=/tmp/docscan-sudoers.tmp
+cat >"$SUDOERS_TMP" <<'SUDOERSEG'
+# docscan panel -> NetworkManager, narrow contract (issue #69, spec § Security).
+# The panel service runs ONLY these argv shapes, via sudo -n. The uuid
+# arguments are constrained to the hex+dash class; the app validates them too.
+# The -f field lists carry ESCAPED commas (\,): sudoers splits command
+# entries on every UNESCAPED comma, so an unescaped `RUNNING,STATE` parses
+# as two commands (quotes around args are NOT sudoers syntax — visudo says
+# so). Escaping is parse-time only: at match time the pattern is one word,
+# so the runtime argv keeps the field list as ONE argument, exactly as the
+# app sends it (proved by a real-sudo loop in this PR's verification).
+docscan ALL=(root) NOPASSWD: \
+	/usr/bin/nmcli -t -f RUNNING\,STATE\,CONNECTIVITY general status, \
+	/usr/bin/nmcli -t radio wifi, \
+	/usr/bin/nmcli radio wifi on, \
+	/usr/bin/nmcli radio wifi off, \
+	/usr/bin/nmcli -t -f DEVICE\,TYPE\,STATE\,CONNECTION device status, \
+	/usr/bin/nmcli -t -f NAME\,UUID\,TYPE\,DEVICE connection show, \
+	/usr/bin/nmcli -t -f SSID\,BSSID\,SIGNAL\,SECURITY\,ACTIVE\,IN-USE device wifi list --rescan yes, \
+	/usr/bin/nmcli -t -f SSID\,BSSID\,SIGNAL\,SECURITY\,ACTIVE\,IN-USE device wifi list --rescan no, \
+	/usr/bin/nmcli connection up uuid [0-9a-f-]*, \
+	/usr/bin/nmcli connection down uuid [0-9a-f-]*
+SUDOERSEG
+# visudo judges the file it validates by OWNER AND MODE as well as syntax,
+# so the temp already carries the final identity; otherwise the check would
+# report a false failure on a perfectly good rule.
+chown root:root "$SUDOERS_TMP"
+chmod 0440 "$SUDOERS_TMP"
+# Absolute path: provisioning runs in a build chroot whose PATH may not
+# carry /usr/sbin, and a silently missing validator must not become an
+# unvalidated sudoers on the appliance.
+[ -x /usr/sbin/visudo ] || die "visudo not found — refusing to install an unvalidated sudoers rule"
+if ! /usr/sbin/visudo -cf "$SUDOERS_TMP" >/dev/null 2>&1; then
+	rm -f "$SUDOERS_TMP"
+	die "sudoers rule failed visudo -cf — NOT installed (a broken sudoers locks out all sudo use)"
+fi
+install -m 0440 -o root -g root "$SUDOERS_TMP" /etc/sudoers.d/docscan
+rm -f "$SUDOERS_TMP"
+say "installed /etc/sudoers.d/docscan (0440 root:root, visudo-validated)"
+# NM's own credential store, created before its first write. PSKs land here
+# as NM-managed 0600 keyfiles and live nowhere else (spec § Security): the
+# app never reads, writes or passes one. Metadata re-asserted every run —
+# the same self-heal reasoning as /etc/docscan/environment above.
+install -d -m 0700 /etc/NetworkManager/system-connections
+chown root:root /etc/NetworkManager/system-connections; chmod 0700 /etc/NetworkManager/system-connections
+
 # --- profile: SSH and root account ------------------------------------------
 # Release: no sshd installed (package list), root stays password-locked.
 # Dev: sshd enabled with the build-time random password passed through the
