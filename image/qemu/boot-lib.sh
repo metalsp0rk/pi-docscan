@@ -232,6 +232,15 @@ assert_report() {
 			bad "$s not started: $(grep -E "^[0-9:]+ svc.* $s" "$r" || echo absent)"
 		fi
 	done
+	# The panel's privilege path is part of the boot contract (#69): NM being
+	# up means nothing if the panel user cannot drive it. Absent line = the
+	# smoke test never ran (old report-service); failed line = the sudoers
+	# contract does not hold on a real boot.
+	if grep -qE '^[0-9:]+ priv-smoke ok' "$r"; then
+		ok "priv-smoke: docscan sudo nmcli answered (real boot)"
+	else
+		bad "priv-smoke (docscan sudo nmcli) did not pass: $(grep -E '^[0-9:]+ priv-smoke' "$r" || echo absent)"
+	fi
 	if grep -qE '^[0-9:]+ panel-fail display-related OK' "$r"; then
 		ok "panel child fails ONLY on display/seat (expected headless)"
 	else

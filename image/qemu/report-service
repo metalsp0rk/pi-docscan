@@ -49,6 +49,24 @@ start() {
 			|| emit "svc-notstarted $s"
 	done
 
+	# 1b. The panel's PRIVILEGE path, end to end: unprivileged docscan ->
+	#     `sudo -n nmcli` -> NetworkManager answering. Static checks prove
+	#     the files exist; only a real boot proves the sudoers rule matches
+	#     the argv the app will use and that NM accepts a uid-0 client. No
+	#     wlan hardware in qemu: a clean "disabled" answer is a PASS here —
+	#     the radio state is not what is under test, the path is. A password
+	#     prompt or "not allowed" means the sudoers contract is broken.
+	emit "-- privilege smoke (docscan sudo nmcli)"
+	psout=$(timeout 10 su -s /bin/sh docscan -c 'sudo -n /usr/bin/nmcli -t radio wifi' 2>&1)
+	psrc=$?
+	# one report line, output flattened: the harness greps this verbatim
+	psflat=$(printf '%s' "$psout" | tr '\n' '|' | cut -c1-120)
+	if [ "$psrc" = 0 ]; then
+		emit "priv-smoke ok ${psflat:-silent}"
+	else
+		emit "priv-smoke failed rc=$psrc $psflat"
+	fi
+
 	# 2. docscan must be UP AS A SUPERVISOR but its CHILD must fail,
 	#    and that failure must be display/seat related (there is no
 	#    GPU in qemu). Probe deterministically as the panel user:

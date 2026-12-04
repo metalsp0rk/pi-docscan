@@ -1,7 +1,8 @@
 # Alpine aarch64 v3.22 package pins — the appliance runtime (spec
 # § Appliance image, § Build and install table). The image installs
 # EXACTLY these (name=version); refresh deliberately and say so in
-# the PR. Versions verified live against the v3.22 repos on 2026-12-02.
+# the PR. Versions verified live against the v3.22 repos on 2026-12-02;
+# the NetworkManager/sudo additions below verified 2026-12-04.
 #
 # Format: one `name=version` per line; comments and blanks ignored.
 
@@ -24,6 +25,35 @@ linux-rpi=6.12.115-r0
 raspberrypi-bootloader=1.20260619-r0
 linux-firmware-brcm=20250509-r0
 networkmanager=1.52.1-r0
+# Network control for the panel (#69, spec § Build and install table).
+# `networkmanager` alone is NOT a working network stack for this purpose
+# (verified against the v3.22 aarch64 package contents 2026-12-04):
+#   networkmanager-openrc  owns /etc/init.d/networkmanager. It arrived
+#                          until now only implicitly, through an apk
+#                          install-if trigger — the pins say "EXACTLY
+#                          these", so a runtime file the appliance
+#                          depends on must not ride on trigger
+#                          semantics that can change with apk or the
+#                          package split.
+#   networkmanager-cli     /usr/bin/nmcli, the app's only route to NM.
+#                          NOT installed today: no install-if trigger.
+#   networkmanager-wifi    the Wi-Fi device plugin. NEVER installs today
+#                          because the trigger that would pull it needs
+#                          wireless-regdb, which was not in the image.
+#   wireless-regdb         regulatory DB; also what makes the trigger
+#                          above fire.
+#   wpa_supplicant         provides nm-wifi-backend, the virtual NM needs
+#                          to talk to a wlan at all.
+#   sudo                   enforces the narrow sudoers contract
+#                          (/etc/sudoers.d/docscan, provision-owned):
+#                          nmcli runs as uid 0, which NM always
+#                          authorizes (spec § Security).
+networkmanager-openrc=1.52.1-r0
+networkmanager-cli=1.52.1-r0
+networkmanager-wifi=1.52.1-r0
+wireless-regdb=2025.02.20-r0
+wpa_supplicant=2.11-r2
+sudo=1.9.17_p2-r0
 sane-backends=1.3.1-r0
 tesseract-ocr=5.5.0-r2
 tesseract-ocr-data-eng=5.5.0-r2

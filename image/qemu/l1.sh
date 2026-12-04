@@ -92,6 +92,26 @@ for g in video input render scanner seat; do
 	printf '%s' "$u" | tr ' ' '\n' | grep -qx "$g" && ok "docscan in group $g" || bad "docscan missing group $g"
 done
 
+# 6. Network control (#69): nmcli, the wifi plugin, wpa_supplicant and the
+#    sudoers rule, read through a real filesystem. `networkmanager` alone
+#    does NOT install nmcli, and it never pulled the wifi plugin because the
+#    install-if trigger needs wireless-regdb — both silent before this tier
+#    looked.
+[ -x "$R/usr/bin/nmcli" ] && ok "nmcli present (networkmanager-cli)" || bad "/usr/bin/nmcli missing or not executable"
+[ -x "$R/usr/sbin/wpa_supplicant" ] && ok "wpa_supplicant present (NM's wifi backend)" \
+	|| bad "/usr/sbin/wpa_supplicant missing or not executable"
+# The plugin's directory carries the NM VERSION by design: the path moves
+# together with the networkmanager pins, so this check failing on a pin bump
+# is the intended build-time signal (update it with the pin, deliberately).
+[ -e "$R/usr/lib/NetworkManager/1.52.1/libnm-device-plugin-wifi.so" ] \
+	&& ok "NM wifi device plugin present" || bad "NM wifi plugin missing (path tracks the NM pin)"
+[ -e "$R/etc/sudoers.d/docscan" ] && ok "sudoers rule installed" || bad "/etc/sudoers.d/docscan missing"
+[ "$(mode /etc/sudoers.d/docscan)" = 440 ] && ok "sudoers rule 0440" || bad "sudoers rule mode $(mode /etc/sudoers.d/docscan)"
+# Content, not just existence: the rule that ships must be the nmcli
+# contract, not whatever an earlier provisioning run left behind.
+grep -q nmcli "$R/etc/sudoers.d/docscan" 2>/dev/null \
+	&& ok "sudoers rule names nmcli" || bad "sudoers rule does not mention nmcli"
+
 echo
 [ "$fail" = 0 ] && echo "L1: PASS (static + live; boot proof is L2/L3)" || echo "L1: FAIL"
 exit "$fail"
