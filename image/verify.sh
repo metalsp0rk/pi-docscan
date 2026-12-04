@@ -10,6 +10,9 @@ set -euo pipefail
 
 IMG=${1:-}
 [ -f "$IMG" ] || { echo "usage: image/verify.sh <image.img>" >&2; exit 1; }
+# Absolute script dir BEFORE the cd below: the font check resolves the
+# repo copy (or the harness's panel-font.sha256) next to this script.
+SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd)
 cd "$(dirname "$IMG")"; IMG=$(basename "$IMG")
 TMP=$(mktemp -d)  # the image dir may be a read-only mount; go local
 trap 'rm -rf "$TMP"' EXIT
@@ -141,6 +144,28 @@ if [ -f SHA256SUMS ]; then
 	sha256sum -c --ignore-missing SHA256SUMS >/dev/null 2>&1 && ok "SHA256SUMS verify" || bad "checksum mismatch"
 else
 	bad "SHA256SUMS not next to the image"
+fi
+
+echo "== panel font bytes (issue #88: an image can never carry a stale face)"
+# FontFileName in internal/ui/font.go is the source of this name; move them
+# together. The expected digest resolves from (1) PANEL_FONT_SHA256,
+# (2) a panel-font.sha256 file next to this script (what qemu-test.sh
+# drops into the harness work dir), (3) the repository copy when run from
+# a checkout (image/verify.sh -> ../fonts). No source = FAIL, not a skip:
+# an unverifiable font is an unverified image.
+FONT_REL=usr/share/docscan/fonts/DejaVuSans.ttf
+exists "/$FONT_REL" && ok "/$FONT_REL present" || bad "/$FONT_REL missing"
+want=${PANEL_FONT_SHA256:-}
+[ -z "$want" ] && [ -f "$SCRIPT_DIR/panel-font.sha256" ] \
+	&& want=$(tr -d ' \t\n\r' < "$SCRIPT_DIR/panel-font.sha256")
+[ -z "$want" ] && [ -f "$SCRIPT_DIR/../fonts/DejaVuSans.ttf" ] \
+	&& want=$(sha256sum "$SCRIPT_DIR/../fonts/DejaVuSans.ttf" | awk '{print $1}')
+if [ -n "$want" ]; then
+	got=$(debugfs -R "cat /$FONT_REL" "$TMP/p2" 2>/dev/null | sha256sum | awk '{print $1}')
+	[ "$got" = "$want" ] && ok "installed font matches the repo bytes" \
+		|| bad "font digest mismatch: image ${got:-unreadable} != expected $want"
+else
+	bad "no panel-font reference to compare against"
 fi
 
 echo

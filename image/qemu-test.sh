@@ -63,6 +63,10 @@ trap cleanup EXIT
 mkdir -p "$WORK/tiers"
 cp -a "$(dirname "$0")/qemu/." "$WORK/tiers/"
 cp -a "$(dirname "$0")/verify.sh" "$WORK/verify.sh"
+# verify.sh must prove the installed panel font is byte-identical to the
+# repository copy; the container has no checkout, so pin the digest in.
+sha256sum "$(dirname "$0")/../fonts/DejaVuSans.ttf" | awk '{print $1}' \
+	> "$WORK/panel-font.sha256"
 cp "$(dirname "$0")/packages.txt" "$WORK/tiers/packages.txt"
 
 # Boot tiers need aa64 boot assets: a GRUB EFI image and the GENERIC

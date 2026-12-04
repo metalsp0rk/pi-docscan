@@ -27,7 +27,7 @@ go build -o /tmp/docscan ./cmd/docscan
 
 - `-config` (or `$DOCSCAN_CONFIG`) picks the YAML; with neither it uses
   `/etc/docscan/config.yaml`, then `./docscan.yaml` for development.
-- `-fonts` points at the directory holding `LiberationSans-Regular.ttf`;
+- `-fonts` points at the directory holding `DejaVuSans.ttf`;
   the loader also checks the config file's directory and
   `/usr/share/docscan/fonts`. A missing panel font is a startup error.
 - `-fullscreen=false` opens an ordinary window on a Wayland or X11 session;

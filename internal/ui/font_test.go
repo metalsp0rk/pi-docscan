@@ -103,11 +103,13 @@ func TestShippedFontIsValidSfnt(t *testing.T) {
 	if err := ValidatePanelFont(data); err != nil {
 		t.Fatalf("repo fonts/%s invalid: %v", FontFileName, err)
 	}
-	license, err := os.ReadFile(filepath.Join("..", "..", "fonts", "LICENSE-OFL-1.1.txt"))
+	license, err := os.ReadFile(filepath.Join("..", "..", "fonts", "LICENSE-DejaVu.txt"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(license), "SIL OPEN FONT LICENSE") {
-		t.Fatal("OFL text must ship with the font (license requires it)")
+	// The DejaVu copyfont bundles the Bitstream Vera notice; it must ship
+	// with the font (the license requires it).
+	if !strings.Contains(string(license), "Bitstream") {
+		t.Fatal("the DejaVu/Bitstream license text must ship with the font")
 	}
 }
