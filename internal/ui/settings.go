@@ -23,20 +23,81 @@ import (
 )
 
 // Settings: the gear, not a fifth scan-path mode (spec § The panel →
-// Settings). Tabs (issues #58, #68, #66): Device, Capture, Pipeline,
-// Destinations, Profiles, Log. Back in the header always leaves Settings; a sub-menu's Back
-// returns to its tab.
+// Settings). Tabs (issues #58, #68, #66, #69): Device, Capture, Pipeline,
+// Destinations, Network, Profiles, Log. The Network tab EXISTS ONLY when
+// network.control is on, so the strip is built per frame from the
+// controller — and everything downstream addresses tabs by the logical
+// constant, never by a strip position. Back in the header always leaves
+// Settings; a sub-menu's Back returns to its tab.
 
+// Tab identity is the logical constant below, never a cell index: when
+// the Network tab appears it shifts every label behind Destinations one
+// place (issue #69).
 const (
 	tabDevice = iota
 	tabCapture
 	tabPipeline
 	tabDestinations
+	tabNetwork
 	tabProfiles
 	tabLog
 )
 
-var tabNames = []string{"Device", "Capture", "Pipeline", "Destinations", "Profiles", "Log"}
+// tabSpec binds one logical tab to its strip label.
+type tabSpec struct {
+	id    int
+	label string
+}
+
+// allTabs is the whole tab set in strip order; the Network slot sits
+// between Destinations and Profiles (issue #69). tabStrip drops it
+// while the switch is off.
+var allTabs = []tabSpec{
+	{tabDevice, "Device"},
+	{tabCapture, "Capture"},
+	{tabPipeline, "Pipeline"},
+	{tabDestinations, "Destinations"},
+	{tabNetwork, "Network"},
+	{tabProfiles, "Profiles"},
+	{tabLog, "Log"},
+}
+
+// tabStrip answers the visible cells for this controller: seven with
+// network.control on, six with it off — the tab exists only when the
+// controller can act on it.
+func (a *App) tabStrip() []tabSpec {
+	if a.ctrl.Enabled() {
+		return allTabs
+	}
+	out := make([]tabSpec, 0, len(allTabs)-1)
+	for _, t := range allTabs {
+		if t.id != tabNetwork {
+			out = append(out, t)
+		}
+	}
+	return out
+}
+
+// tabLabel answers a logical tab's strip label ("" for one the visible
+// strip never shows, which presses no chip).
+func tabLabel(id int) string {
+	for _, t := range allTabs {
+		if t.id == id {
+			return t.label
+		}
+	}
+	return ""
+}
+
+// inTabStrip reports whether the visible strip offers a logical tab.
+func inTabStrip(strip []tabSpec, id int) bool {
+	for _, t := range strip {
+		if t.id == id {
+			return true
+		}
+	}
+	return false
+}
 
 // Capture dropdown kinds (which field the open popup is editing).
 const (
@@ -63,8 +124,9 @@ type settingsState struct {
 	railActive       bool // arrows laid out this frame (test seam)
 	vpH              int  // viewport height, for the rail's page step
 
-	// Tab bar: one row of four fixed-width cells (design standards:
-	// chipGrid, the same control everywhere).
+	// Tab bar: one row of fixed-width cells (design standards:
+	// chipGrid, the same control everywhere) — six cells, or seven
+	// when the Network tab is on (issue #69).
 	tab  int
 	tabs chipBar
 
@@ -73,6 +135,7 @@ type settingsState struct {
 	kbd      keyboardState // the on-screen keyboard popup (issue #59)
 	pipeline pipelineTabState
 	dests    settingsDestState
+	network  settingsNetworkState // the Network tab (issue #69)
 	profiles settingsProfileState
 	log      settingsLogState
 }
@@ -278,9 +341,21 @@ func (a *App) layoutSettings(th *material.Theme, st *panelState, gtx layout.Cont
 				return d
 			}),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				d, i := sst.tabs.layout(th, gtx, tabNames, tabNames[sst.tab])
+				// The strip, not a static list: the Network tab
+				// appears and shifts every cell behind Destinations
+				// (issue #69). A tap therefore maps strip index →
+				// logical tab, never index == tab.
+				strip := a.tabStrip()
+				if !inTabStrip(strip, sst.tab) {
+					sst.tab = tabDevice // a tab the strip never shows lands back on Device
+				}
+				labels := make([]string, len(strip))
+				for i, t := range strip {
+					labels[i] = t.label
+				}
+				d, i := sst.tabs.layout(th, gtx, labels, tabLabel(sst.tab))
 				if i >= 0 {
-					sst.tab = i
+					sst.tab = strip[i].id
 				}
 				return d
 			}),
@@ -340,9 +415,23 @@ func (a *App) settingsSig(st *panelState) string {
 	s.device.mu.Lock()
 	devLine := s.device.line
 	s.device.mu.Unlock()
+	net := &s.network
+	net.mu.Lock()
+	netLines := make([]string, 0, len(net.lines))
+	for k, v := range net.lines {
+		netLines = append(netLines, k+"\x00"+v)
+	}
+	netBusy := make([]string, 0, len(net.busy))
+	for k, v := range net.busy {
+		netBusy = append(netBusy, fmt.Sprintf("%s\x00%v", k, v))
+	}
+	netSelected, netPending := net.selected, net.rescanPending
+	net.mu.Unlock()
+	sort.Strings(netLines)
+	sort.Strings(netBusy)
 	p := &s.profiles
 	c := &s.capture
-	return fmt.Sprintf("%d|%s|%s|%s|%v|%v|%v|%v|%v|%s|%s|%s|%d|%d|%d|%d|%s|%v|%s|%v|%s|%v|%d",
+	return fmt.Sprintf("%d|%s|%s|%s|%v|%v|%v|%v|%v|%s|%s|%s|%d|%d|%d|%d|%s|%v|%s|%v|%s|%v|%d|%s|%s|%s|%v",
 		s.tab,
 		s.pipeline.optsFor,
 		p.selected, p.note, p.confirming, p.noteBad,
@@ -352,7 +441,9 @@ func (a *App) settingsSig(st *panelState) string {
 		len(p.rows), len(s.tabs.clicks),
 		c.kind, b2i(c.dd.open), strings.Join(c.dd.pending, "\x02"),
 		s.kbd.open, s.kbd.value, s.kbd.shift,
-		s.log.floor, b2i(s.log.dd.open), s.log.page)
+		s.log.floor, b2i(s.log.dd.open), s.log.page,
+		strings.Join(netLines, "\x01"), strings.Join(netBusy, "\x01"),
+		netSelected, netPending)
 }
 
 // tabCards builds the active tab's cards as closures over this frame.
@@ -382,6 +473,12 @@ func (a *App) tabCards(th *material.Theme, st *panelState) []layout.Widget {
 		return []layout.Widget{func(gtx layout.Context) layout.Dimensions {
 			return a.destinationsCard(th, st, gtx)
 		}}
+	case tabNetwork:
+		return []layout.Widget{
+			func(gtx layout.Context) layout.Dimensions { return a.networkWifiCard(th, st, gtx) },
+			func(gtx layout.Context) layout.Dimensions { return a.networkConnectionCard(th, st, gtx) },
+			func(gtx layout.Context) layout.Dimensions { return a.networkNetworksCard(th, st, gtx) },
+		}
 	case tabLog:
 		return []layout.Widget{func(gtx layout.Context) layout.Dimensions {
 			return a.logCard(th, st, gtx)

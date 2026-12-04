@@ -86,6 +86,7 @@ func run() int {
 	// window opens; degraded and warnings are logged and carried.
 	checks := config.DefaultChecks()
 	checks.HasDevice = hasDevice
+	checks.HasNetworkTool = hasNetworkTool
 	results := checks.Run(cfg)
 	log := func(level, format string, args ...any) {
 		logf(level, fmt.Sprintf(format, args...))
@@ -145,6 +146,20 @@ func run() int {
 		Now:          time.Now,
 		Log:          logf,
 	}
+	// The Network tab (issue #69) is wired ONLY when its switch is on: an
+	// appliance that never asked for Wi-Fi control never learns to shell
+	// out to nmcli, and the controller's network entry points stay
+	// honest refusals. --once never opens the tab, so it never calls
+	// them either.
+	if cfg.Network.Control {
+		netw := buildNetworkDeps(cfg, logf)
+		deps.NetworkStatus = netw.status
+		deps.NetworkAPs = netw.aps
+		deps.NetworkSaved = netw.saved
+		deps.NetworkSetRadio = netw.radio
+		deps.NetworkConnect = netw.connect
+		deps.NetworkDisconnect = netw.disconnect
+	}
 	ctrl, err := app.New(cfg, deps)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "docscan:", err)
@@ -183,6 +198,14 @@ func run() int {
 			}
 		}
 	}()
+
+	// Seed the Network tab's cache once, asynchronously (issue #69): the
+	// tab reads memory, never nmcli, so the first frame already says
+	// whether Wi-Fi control works here. --once has returned by now, so
+	// the headless hook never pays for the reads.
+	if cfg.Network.Control {
+		ctrl.RequestNetworkRefresh(ctx)
+	}
 
 	panel := ui.New(cfg, ctrl)
 	// SIGTERM/Ctrl-C must reach the window loop: cancellation closes the

@@ -87,6 +87,18 @@ ui:
 state:
   db: /var/lib/docscan/state.db
 
+# network:                    # optional; omitted = both false = no Network tab
+#   control: false            # master switch for the panel's Network tab.
+#                             # On the appliance set control: true.
+#   sudo: false               # run nmcli via `sudo -n`. On the appliance set
+#                             # sudo: true — that is the narrow sudoers contract
+#                             # (/etc/sudoers.d/docscan) the panel is built for;
+#                             # a dev box allowed to talk to NetworkManager
+#                             # directly usually leaves it false.
+#                             # Wi-Fi passwords never pass through docscan: it
+#                             # connects only connections NetworkManager already
+#                             # stores (spec § Security).
+
 # display:                    # optional; defaults to the 800×480 reference
 #   width: 800
 #   height: 480
