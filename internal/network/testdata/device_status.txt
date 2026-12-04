@@ -1,0 +1,3 @@
+wlan0:wifi:connected:HomeWiFi
+eth0:ethernet:connected:Cable
+lo:loopback:unmanaged:--

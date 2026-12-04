@@ -47,6 +47,8 @@ type harness struct {
 	deliverer *scriptedDeliverer
 	frame     *op.Ops
 	devGate   chan struct{} // feed a token to complete one device enumeration
+	net       *networkStub  // the Network tab's fake world (nil unless netOn; issue #69)
+	netGate   chan struct{} // feed a token to complete one gated network status read
 }
 
 func newHarness(t *testing.T) *harness {
@@ -58,6 +60,24 @@ func newHarness(t *testing.T) *harness {
 
 func newHarnessCapture(t *testing.T, captureFor func(root, jobID string) app.Capturer) *harness {
 	t.Helper()
+	return newHarnessNet(t, captureFor, false)
+}
+
+// newHarnessNetwork is the second fixture variant for the Network tab
+// (issue #69): the same controller and spool, network.control ON and the
+// six network Deps wired to a stub whose status read is gated exactly
+// like devGate gates device enumeration. The DEFAULT fixture stays
+// exactly what every existing test assumed — no network wiring, no
+// Network tab — so the default's behavior is unchanged by construction.
+func newHarnessNetwork(t *testing.T) *harness {
+	t.Helper()
+	return newHarnessNet(t, func(root, jobID string) app.Capturer {
+		return &scriptedCapture{root: root}
+	}, true)
+}
+
+func newHarnessNet(t *testing.T, captureFor func(root, jobID string) app.Capturer, netOn bool) *harness {
+	t.Helper()
 	dir := t.TempDir()
 	spoolDir := filepath.Join(dir, "spool")
 	if err := os.MkdirAll(spoolDir, 0o700); err != nil {
@@ -65,6 +85,10 @@ func newHarnessCapture(t *testing.T, captureFor func(root, jobID string) app.Cap
 	}
 	dbPath := filepath.Join(dir, "state.db")
 	cfgPath := filepath.Join(dir, "config.yaml")
+	netYaml := ""
+	if netOn {
+		netYaml = "network:\n  control: true\n"
+	}
 	yaml := fmt.Sprintf(`
 scanner:
   device: auto
@@ -94,7 +118,7 @@ ui:
   return_home_after: 1h
 state:
   db: %s
-`, spoolDir, spoolDir, dbPath)
+%s`, spoolDir, spoolDir, dbPath, netYaml)
 	if err := os.WriteFile(cfgPath, []byte(yaml), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -121,7 +145,12 @@ state:
 		default:
 		}
 	})
-	ctrl, err := app.New(cfg, app.Deps{
+	// Network stub (issue #69): the six network Deps with recorders,
+	// gated like devGate so spinner tests choose when a read completes.
+	// Buffer 1; the token feed below keeps a gated read from stranding.
+	var stub *networkStub
+	var netGate chan struct{}
+	deps := app.Deps{
 		Store:      store,
 		CaptureFor: captureFor,
 		Processor:  scriptedProcessor{},
@@ -145,7 +174,25 @@ state:
 		Now:    time.Now,
 		LogBuf: logBuf,
 		Log:    func(level, msg string) { logBuf.Add(level, msg) },
-	})
+	}
+	if netOn {
+		stub = &networkStub{gate: make(chan struct{}, 1)}
+		netGate = stub.gate
+		t.Cleanup(func() {
+			select {
+			case netGate <- struct{}{}: // never strand the gated reader
+			default:
+			}
+		})
+		nd := stub.deps()
+		deps.NetworkStatus = nd.NetworkStatus
+		deps.NetworkAPs = nd.NetworkAPs
+		deps.NetworkSaved = nd.NetworkSaved
+		deps.NetworkSetRadio = nd.NetworkSetRadio
+		deps.NetworkConnect = nd.NetworkConnect
+		deps.NetworkDisconnect = nd.NetworkDisconnect
+	}
+	ctrl, err := app.New(cfg, deps)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -171,7 +218,7 @@ state:
 		t.Logf("harness drain: controller still busy/prompting at cleanup deadline")
 	})
 
-	return &harness{t: t, cfg: cfg, ctrl: ctrl, a: a, st: newPanelState(), logBuf: logBuf, db: store, deliverer: del, frame: new(op.Ops), devGate: devGate}
+	return &harness{t: t, cfg: cfg, ctrl: ctrl, a: a, st: newPanelState(), logBuf: logBuf, db: store, deliverer: del, frame: new(op.Ops), devGate: devGate, net: stub, netGate: netGate}
 }
 
 // scriptedCapture spools two placeholder pages. Contents never matter:

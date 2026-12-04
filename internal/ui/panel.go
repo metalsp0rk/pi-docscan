@@ -133,10 +133,11 @@ func (a *App) invalidate() {
 	}
 }
 
-// spin keeps the device-probe spinner turning and the Log tab fresh:
-// a faster wake loop that fires ONLY while enumeration is in flight or
-// the log ring changed since the last frame, so an idle panel stays
-// fully quiet and a busy one repaints at ~16 fps (issue #66).
+// spin keeps the device-probe and network-read spinners turning and the
+// Log tab fresh: a faster wake loop that fires ONLY while enumeration or
+// a network read is in flight, or the log ring changed since the last
+// frame, so an idle panel stays fully quiet and a busy one repaints at
+// ~16 fps (issue #66, #69).
 func (a *App) spin(done <-chan struct{}) {
 	t := time.NewTicker(60 * time.Millisecond)
 	defer t.Stop()
@@ -151,7 +152,7 @@ func (a *App) spin(done <-chan struct{}) {
 				a.invalidate()
 				continue
 			}
-			if a.ctrl.DevicesBusy() {
+			if a.ctrl.DevicesBusy() || a.ctrl.NetworkBusy() {
 				a.invalidate()
 			}
 		}

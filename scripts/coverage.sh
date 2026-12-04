@@ -18,6 +18,7 @@ floors=(
 	config=90
 	dest=85
 	jobs=85
+	network=90
 	ocr=80
 	process=88
 	scan=85

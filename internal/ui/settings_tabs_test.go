@@ -11,9 +11,26 @@ import (
 	"github.com/metalsp0rk/pi-docscan/internal/app"
 )
 
-// The four-tab settings screen (issue #58): tab switching, pipeline
-// toggle + sub-menu round trip, and the Profiles New/Apply/Delete flow
-// driven through real clickables.
+// The tabbed settings screen (issue #58; six tabs, plus issue #69's
+// conditional Network tab): tab switching, pipeline toggle + sub-menu
+// round trip, and the Profiles New/Apply/Delete flow driven through real
+// clickables. The strip is built per frame (Network appears only when
+// network.control is on), so click tests address cells through tabAt,
+// never through the logical tab constant.
+
+// tabAt maps a logical tab to its cell index in this controller's
+// visible strip: with the Network tab on, every label behind
+// Destinations shifts one place (issue #69). -1 means the strip does
+// not offer that tab.
+func tabAt(h *harness, id int) int {
+	h.t.Helper()
+	for i, t := range h.a.tabStrip() {
+		if t.id == id {
+			return i
+		}
+	}
+	return -1
+}
 
 func openSettings(t *testing.T, h *harness) {
 	t.Helper()
@@ -29,10 +46,10 @@ func TestSettingsTabsSwitch(t *testing.T) {
 	openSettings(t, h)
 
 	tabs := h.st.settings.tabs
-	if len(tabs.clicks) != len(tabNames) {
-		t.Fatalf("tab bar laid out %d cells, want %d", len(tabs.clicks), len(tabNames))
+	if want := len(h.a.tabStrip()); len(tabs.clicks) != want {
+		t.Fatalf("tab bar laid out %d cells, want %d", len(tabs.clicks), want)
 	}
-	tabs.clicks[tabProfiles].Click()
+	tabs.clicks[tabAt(h, tabProfiles)].Click()
 	h.render() // consumes the tap
 	h.render() // lays out the Profiles tab
 	if len(h.st.settings.profiles.rows) < 2 {
@@ -41,7 +58,7 @@ func TestSettingsTabsSwitch(t *testing.T) {
 	if h.st.settings.profiles.selected == "" {
 		t.Error("Profiles tab must default the selection to the active profile")
 	}
-	tabs.clicks[tabDevice].Click()
+	tabs.clicks[tabAt(h, tabDevice)].Click()
 	h.render()
 	h.render()
 	if h.st.settings.tab != tabDevice {
@@ -242,7 +259,7 @@ func TestSettingsLocalChangesWakeThePanel(t *testing.T) {
 	}
 
 	// The frame that consumes a tab tap must schedule the repaint.
-	h.st.settings.tabs.clicks[tabProfiles].Click()
+	h.st.settings.tabs.clicks[tabAt(h, tabProfiles)].Click()
 	h.render()
 	if atomic.LoadInt32(&wakes) == 0 {
 		t.Fatal("the frame applying a local change must invalidate")

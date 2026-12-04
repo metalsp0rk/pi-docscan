@@ -245,8 +245,36 @@ type Deps struct {
 	// RestartServices restarts the configured scanner services (Device
 	// tab). May be nil.
 	RestartServices func(ctx context.Context, services []string) []ServiceOutcome
-	Now             func() time.Time
-	Log             func(level, msg string)
+	// --- Network tab (issue #69) -------------------------------------
+	// All six are optional and nil-safe: cmd/docscan wires none of them
+	// while network.control is off, so every network entry point stays
+	// honest with nothing wired. Errors they return are app
+	// NetworkErrors (ErrNetworkUnavailable and friends); cmd/docscan's
+	// wiring maps the nmcli taxonomy onto them.
+
+	// NetworkStatus composes the panel's network reading WITHOUT the
+	// access-point list. Returning a partial NetworkInfo alongside the
+	// error is expected and honest: whatever the probe did read rides
+	// along and the tab shows it.
+	NetworkStatus func(ctx context.Context) (NetworkInfo, error)
+	// NetworkAPs lists visible access points; rescan forces a fresh
+	// radio scan instead of NM's cache. The list is RAW: the Saved
+	// fields belong to the controller's join and any value sent here is
+	// replaced.
+	NetworkAPs func(ctx context.Context, rescan bool) ([]NetworkAP, error)
+	// NetworkSaved answers the saved Wi-Fi connections as NAME → UUID.
+	// nmcli's access-point rows carry no UUID, so without this dep the
+	// panel can still show a network as saved but can never address it.
+	NetworkSaved func(ctx context.Context) map[string]string
+	// NetworkSetRadio flips the Wi-Fi radio switch.
+	NetworkSetRadio func(ctx context.Context, on bool) error
+	// NetworkConnect activates the connection with this UUID.
+	NetworkConnect func(ctx context.Context, uuid string) error
+	// NetworkDisconnect deactivates the connection with this UUID; the
+	// controller resolves the active one so the UI never handles UUIDs.
+	NetworkDisconnect func(ctx context.Context, uuid string) error
+	Now               func() time.Time
+	Log               func(level, msg string)
 	// LogBuf is the in-memory ring the Log tab reads (issue #66).
 	// cmd wires it at the logging sink; nil disables the tab's data.
 	LogBuf *LogBuf
@@ -274,6 +302,7 @@ type Controller struct {
 	pagesIntent  scan.PagesIntent
 	scanner      ScannerInfo
 	devices      devicesCache // Device tab list, fed async (issue #58 responsiveness)
+	network      networkCache // Network tab view, fed async (issue #69)
 	queueCount   int
 	errLine      string
 

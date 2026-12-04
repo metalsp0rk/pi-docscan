@@ -137,6 +137,25 @@ func buildState(raw *rawState) (State, []FieldError) {
 	return s, errs
 }
 
+// buildNetwork resolves the optional network section (issue #69). Absent
+// or empty means both knobs false: the panel's Network tab stays off and
+// nmcli is never run, which is what every existing install expects. The
+// section carries no value rules beyond "a bool is a bool", and the strict
+// decoder already reports anything else, so this builds and cannot reject.
+func buildNetwork(raw *rawNetwork) Network {
+	n := Network{}
+	if raw == nil {
+		return n
+	}
+	if raw.Control != nil {
+		n.Control = *raw.Control
+	}
+	if raw.Sudo != nil {
+		n.Sudo = *raw.Sudo
+	}
+	return n
+}
+
 func checkUIReferences(ui UI, profiles []Profile, destinations []Destination) []FieldError {
 	var errs []FieldError
 	if ui.DefaultProfile != "" {
@@ -246,6 +265,7 @@ func buildConfig(raw rawConfig) (*Config, []FieldError) {
 	errs = append(errs, errs7...)
 	state, errs8 := buildState(raw.State)
 	errs = append(errs, errs8...)
+	network := buildNetwork(raw.Network)
 
 	errs = append(errs, checkUIReferences(ui, profiles, destinations)...)
 
@@ -261,5 +281,6 @@ func buildConfig(raw rawConfig) (*Config, []FieldError) {
 		Spool:        spool,
 		UI:           ui,
 		State:        state,
+		Network:      network,
 	}, nil
 }
