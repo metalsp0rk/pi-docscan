@@ -1,0 +1,4 @@
+CorpNet:AA\:BB\:CC\:DD\:EE\:01:87:WPA2:yes:yes
+GuestNet:AA\:BB\:CC\:DD\:EE\:02:74:WPA2,WPS:no:--
+CafeOpen:AA\:BB\:CC\:DD\:EE\:03:55::no:--
+

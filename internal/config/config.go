@@ -157,6 +157,21 @@ type State struct {
 	DB string
 }
 
+// Network is the panel's Wi-Fi control section (issue #69). Both knobs
+// default false, so an existing config keeps its exact behavior: without
+// this section the panel never shells out to nmcli.
+type Network struct {
+	// Control is the master switch for the panel's Network tab. The
+	// controller refuses every network action while it is off, and cmd
+	// does not wire the network dependencies at all.
+	Control bool
+	// Sudo runs nmcli through `sudo -n` — the appliance path, enforced
+	// by the narrow /etc/sudoers.d/docscan rule (issue #69 contracts).
+	// Development boxes that may talk to NetworkManager directly leave
+	// it false.
+	Sudo bool
+}
+
 // Config is the root configuration, fully validated and defaults applied.
 type Config struct {
 	Display      Display
@@ -167,6 +182,7 @@ type Config struct {
 	Spool        Spool
 	UI           UI
 	State        State
+	Network      Network
 }
 
 // rawDisplay mirrors Display with every field optional so "omitted" is
@@ -251,6 +267,15 @@ type rawState struct {
 	DB *string `yaml:"db"`
 }
 
+// rawNetwork mirrors Network with both fields optional so "omitted" is
+// distinguishable from "explicitly set to false". The type is the
+// validation: the decoder refuses anything that is not a bool, and
+// KnownFields refuses every key this mirror does not carry.
+type rawNetwork struct {
+	Control *bool `yaml:"control"`
+	Sudo    *bool `yaml:"sudo"`
+}
+
 type rawConfig struct {
 	Display      *rawDisplay      `yaml:"display"`
 	Scanner      *rawScanner      `yaml:"scanner"`
@@ -260,6 +285,7 @@ type rawConfig struct {
 	Spool        *rawSpool        `yaml:"spool"`
 	UI           *rawUI           `yaml:"ui"`
 	State        *rawState        `yaml:"state"`
+	Network      *rawNetwork      `yaml:"network"`
 }
 
 // ResolvePath returns the config path: the --config flag value wins, then

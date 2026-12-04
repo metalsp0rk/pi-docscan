@@ -1,0 +1,3 @@
+HomeWiFi:11111111-2222-3333-4444-555555555555:wifi:wlan0
+Cable:aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee:ethernet:eth0
+Guest:99999999-8888-7777-6666-555555555555:wifi:--

@@ -154,7 +154,8 @@ One line: sent, or saved and waiting. Then return to Ready after a few seconds (
 
 Reachable from the gear on Ready. It may use a keyboard later. v1 does not need one for scanning, and free-text setup is the YAML file, edited over SSH or another channel the operator already has.
 
-Settings is four tabs under the header (issue #58); Back always leaves
+Settings is a strip of tabs under the header (issue #58; the Network tab
+joins it only when `network.control` is on, issue #69); Back always leaves
 Settings, and a sub-menu's Back returns to its tab.
 
 **Capture** (issue #68, the old "Settings of PROFILE_NAME" pane, now its
@@ -199,6 +200,26 @@ still says so instead of inventing knobs.
 **Destinations.** Tap selects the destination; **Test** answers "does
 the host respond" (required for paperless and SFTP; a path has no host
 to answer); **Make default** sets what a fresh boot pre-selects.
+
+**Network** (issue #69; the tab exists only when `network.control` is on,
+§ Configuration). Three cards, the Device tab's async discipline point for
+point: layout reads a cached snapshot, every `nmcli` read or change runs
+as an async request with the controls muted-and-drained and a spinner —
+"Searching for networks…" while the first read runs. **Wi-Fi**: On/Off
+chips flip the radio ("Turning Wi-Fi on…", "Turning Wi-Fi off…").
+**Connection**: exactly one honest line, in this precedence —
+"Network control is not installed.", "Network control is not allowed from
+the panel.", "The network service is not running.", "No wireless adapter
+was found.", "Wi-Fi is off.", "Connected to ⟨name⟩.", "Not connected." —
+plus **Disconnect** while connected. **Networks**: one row per access
+point ("Hidden network" for a hidden SSID) with signal, security, and a
+`connected`/`saved` mark; **Rescan** and tap-to-select; **Connect** acts
+on the selection. Only a **saved** row selects: tapping a network with no
+stored secret says "That network needs a password. Set it over SSH." and
+leaves Connect drained — the panel never asks for, stores, or passes a
+password (§ Security), and the on-screen keyboard stays off this tab.
+Connections are addressed by their NetworkManager UUID, which the panel
+never displays.
 
 **Profiles.** A scrollable list (tap selects; the active profile is
 marked) with **New**, **Rename**, **Delete**, **Apply**, **Update**. New
@@ -559,6 +580,10 @@ ui:
 
 state:
   db: /var/lib/docscan/state.db
+
+# network:                  # optional; omitted = both false = no Network tab
+#   control: false          # on the appliance: true (issue #69)
+#   sudo: false             # on the appliance: true — the narrow sudoers contract
 ```
 
 `{name}` in a path template is the generated filename. A profile field overrides the matching `pipeline` default. Omitted fields inherit.
@@ -571,6 +596,13 @@ units (systemd or OpenRC) that the Device tab's "Service restart"
 restarts; empty (default) means the button honestly reports that nothing
 is configured.
 
+`network.control` (default false) shows the Settings **Network** tab
+(issue #69); `network.sudo` (default false) runs its `nmcli` commands via
+`sudo -n`, which is how the appliance reaches NetworkManager under the
+narrow sudoers rule (§ Appliance image → First boot). Omitted, the panel
+never shells out to `nmcli` at all. Neither key ever takes a password:
+Wi-Fi secrets live only in NetworkManager's own storage (§ Security).
+
 Startup also checks, without failing the process unless noted:
 
 | Check | If it fails |
@@ -581,6 +613,7 @@ Startup also checks, without failing the process unless noted:
 | `scanimage` on `PATH` | Start. Scan disabled. |
 | A scanner device | Start. Scan disabled. |
 | `tesseract` on `PATH` | Start. OCR toggles show unavailable. |
+| `nmcli` — with `sudo` too when `network.sudo` — when `network.control` is on | Start. The Network tab reports itself unavailable. |
 | Destination host | Start. That destination can still be selected. Jobs queue. |
 
 Environment file `/etc/docscan/environment`, mode `0600`, owner `docscan`:
@@ -788,6 +821,7 @@ duplex paths (§ Scanner) are that device's only duplex story.
 - Path templates cannot escape the destination root. Spool paths are joined to the spool root and cleaned.
 - The service user owns the spool and the database and nothing else of consequence. Group membership is the minimum for the seat, the input devices, and the scanner (`scanner`).
 - Uploaded bytes are the PDF this program just wrote, not a path the panel can be talked into opening.
+- Wi-Fi secrets live only in NetworkManager's own storage (`/etc/NetworkManager/system-connections`, root-only `0600` keyfiles). The panel activates connections NetworkManager already stores, addressed by UUID; it never accepts, writes, or displays a password, and no secret ever enters a process argument (§ Settings → Network, § Errors). The service's whole network privilege is a provision-owned sudoers rule naming the exact `nmcli` argv shapes it may run as root (§ Appliance image → First boot): NM authorizes root clients unconditionally, so that narrow, statically checkable rule — not polkit, which expects interactive desktop sessions this appliance never has — is the enforcement.
 - Errors shown on the panel are fixed sentences plus at most a destination name or a scanner name. paperless response bodies are logged at debug with tokens redacted, and are not shown.
 
 ## Errors the person sees
@@ -804,6 +838,11 @@ duplex paths (§ Scanner) are that device's only duplex story.
 | Upload retryable | "Saved on this device. It will send when it can." Queue count on Ready. |
 | Upload rejected | "Paperless refused this document." or "Not allowed to send to Paperless." No retry loop. |
 | Duplicate on paperless | "Already in Paperless." No retry. |
+| Network control not installed (nmcli/sudo absent) | Network tab: "Network control is not installed." Everything else works. |
+| NetworkManager not running | Network tab: "The network service is not running." |
+| The sudoers rule refuses the panel | Network tab: "Network control is not allowed from the panel." |
+| Wi-Fi target has no stored password | Network tab: "That network needs a password. Set it over SSH." No prompt, no retry. |
+| No wireless adapter | Network tab: "No wireless adapter was found." |
 
 Internal errors keep a stable code in the log (`scan_failed`, `dest_unauthorized`, `spool_full`) so support can ask for one word. The panel does not show the code.
 
@@ -829,6 +868,7 @@ cmd/docscan/            main: config, logging, open the panel or run one job hea
 internal/app/           screen state machine, no Gio
 internal/ui/            Gio screens, the only package allowed to import Gio
 internal/scan/          scanimage discovery and capture
+internal/network/       nmcli argv, terse parsing, stable error codes (panel Wi-Fi, #69)
 internal/process/       deskew, sharpen, pdf assemble
 internal/ocr/           tesseract invocation
 internal/dest/          paperless, sftp, path

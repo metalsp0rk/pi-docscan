@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"time"
 
 	"os/exec"
@@ -23,6 +24,10 @@ const (
 	SentenceOCRUnavailable = "Text recognition is not installed."
 	// SentenceJobsQueued is shown when a destination host cannot be reached.
 	SentenceJobsQueued = "Saved on this device. It will send when it can."
+	// SentenceNetworkTabUnavailable is what a missing network tool costs:
+	// the panel's Network tab reports itself unavailable instead of
+	// pretending (issue #69). Fatal=never — the scanner still scans.
+	SentenceNetworkTabUnavailable = "The Network tab will report unavailable."
 )
 
 // Severity of one Check.
@@ -109,6 +114,13 @@ type Checks struct {
 	ProbeTCP func(host string, port int, timeout time.Duration) error
 	// HasDevice reports whether a scanner device is present.
 	HasDevice func() (bool, error)
+	// HasNetworkTool reports whether the binaries the Network tab needs
+	// are installed (issue #69). nmcli is always required; sudo only
+	// when network.sudo is set. why names the missing tool so the
+	// degraded line tells the operator what to install. Nil means the
+	// probe is not wired (cmd/docscan wires it, like HasDevice) and the
+	// check is skipped.
+	HasNetworkTool func(sudo bool) (nmcli bool, sudoOK bool, why string)
 }
 
 // DefaultChecks returns Checks wired to the operating system: real PATH
@@ -275,6 +287,30 @@ func (c *Checks) CheckDestination(d Destination) Check {
 	return Check{Name: "destination:" + d.Name, Severity: SeverityOK}
 }
 
+// CheckNetworkTool reports whether the panel can reach NetworkManager at
+// all (issue #69). It is silent unless network.control is on — a disabled
+// Network tab has nothing to probe — and never fatal: a missing nmcli or
+// sudo costs the tab, not the scanner. The degraded line names the missing
+// tool and says what it costs, so the operator has the whole sentence.
+func (c *Checks) CheckNetworkTool(control, sudo bool) Check {
+	const name = "network_tools"
+	if !control || c.HasNetworkTool == nil {
+		return Check{Name: name, Severity: SeverityOK}
+	}
+	nmcli, sudoOK, why := c.HasNetworkTool(sudo)
+	if nmcli && sudoOK {
+		return Check{Name: name, Severity: SeverityOK}
+	}
+	if strings.TrimSpace(why) == "" {
+		why = "nmcli" // the probe refused without a name: say the usual one
+	}
+	return Check{
+		Name:     name,
+		Severity: SeverityDegraded,
+		Message:  fmt.Sprintf("%s is not installed. %s", why, SentenceNetworkTabUnavailable),
+	}
+}
+
 // CheckPaperlessTLS returns a warning check for any paperless destination
 // configured with tls_insecure.
 func (c *Checks) CheckPaperlessTLS(destinations []Destination) []Check {
@@ -302,6 +338,7 @@ func (c *Checks) Run(cfg *Config) []Check {
 	checks = append(checks, c.CheckScanimage())
 	checks = append(checks, c.CheckDevice())
 	checks = append(checks, c.CheckTesseract())
+	checks = append(checks, c.CheckNetworkTool(cfg.Network.Control, cfg.Network.Sudo))
 	for _, d := range cfg.Destinations {
 		checks = append(checks, c.CheckDestination(d))
 	}

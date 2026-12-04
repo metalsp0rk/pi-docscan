@@ -19,6 +19,7 @@ import (
 	"github.com/metalsp0rk/pi-docscan/internal/config"
 	"github.com/metalsp0rk/pi-docscan/internal/dest"
 	"github.com/metalsp0rk/pi-docscan/internal/jobs"
+	"github.com/metalsp0rk/pi-docscan/internal/network"
 	"github.com/metalsp0rk/pi-docscan/internal/ocr"
 	"github.com/metalsp0rk/pi-docscan/internal/process"
 	"github.com/metalsp0rk/pi-docscan/internal/scan"
@@ -318,6 +319,276 @@ func (s *ocrStage) Apply(ctx context.Context, in process.PageSet) (process.PageS
 	default:
 		return in, errors.New("ocr produced no output")
 	}
+}
+
+// --- network ---------------------------------------------------------------
+
+// The Network tab (issue #69): the only place the panel talks to
+// NetworkManager. The controller exposes plain data and its own error
+// sentinels; this file adapts the nmcli client to them, exactly as the
+// scanner services restart above adapts systemctl/rc-service. Every
+// command the client runs is one of the pinned argv shapes the
+// /etc/sudoers.d/docscan contract allows, so nothing free-form reaches
+// argv, and Wi-Fi passwords never pass through docscan at all: a tap
+// activates a connection NetworkManager already stores, by UUID.
+
+// nmcliPath is the pinned binary the issue #69 contracts name. The client
+// execs exactly this path, so the startup probe checks exactly it.
+const nmcliPath = "/usr/bin/nmcli"
+
+// hasNetworkTool answers the startup probe: are the binaries the Network
+// tab needs present? nmcli is always required, sudo only when
+// network.sudo asks for it. why names the missing tool so the degraded
+// startup line tells the operator what to install (issue #69).
+func hasNetworkTool(sudo bool) (nmcliOK bool, sudoOK bool, why string) {
+	if _, err := exec.LookPath(nmcliPath); err != nil {
+		return false, !sudo, "nmcli"
+	}
+	if !sudo {
+		return true, true, ""
+	}
+	if _, err := exec.LookPath("sudo"); err != nil {
+		return true, false, "sudo"
+	}
+	return true, true, ""
+}
+
+// networkDeps is the bundle of Network-tab closures app.Deps takes. cmd
+// installs them only when network.control is on.
+type networkDeps struct {
+	status     func(context.Context) (app.NetworkInfo, error)
+	aps        func(context.Context, bool) ([]app.NetworkAP, error)
+	saved      func(context.Context) map[string]string
+	radio      func(context.Context, bool) error
+	connect    func(context.Context, string) error
+	disconnect func(context.Context, string) error
+}
+
+// buildNetworkDeps wires the nmcli client to the controller's network
+// callbacks. One client serves all six closures, built from
+// network.NewExecOptions with sudo from network.sudo — the appliance runs
+// every command through `sudo -n` under the narrow sudoers contract, a
+// development box does not.
+func buildNetworkDeps(cfg *config.Config, logf func(level, msg string)) networkDeps {
+	client := network.NewClient(network.NewExecOptions(cfg.Network.Sudo))
+	return newNetworkWiring(client, logf).deps()
+}
+
+// networkWiring adapts one client to the six callbacks. The split from
+// buildNetworkDeps exists so a test can hand it a client whose Run is
+// canned: composing NetworkInfo and mapping the taxonomy is logic, not an
+// operating-system boundary.
+type networkWiring struct {
+	client *network.Client
+	logf   func(level, msg string)
+}
+
+// newNetworkWiring binds the adapter to one client and one log sink.
+func newNetworkWiring(client *network.Client, logf func(level, msg string)) *networkWiring {
+	return &networkWiring{client: client, logf: logf}
+}
+
+// deps hands the six closures to cmd's Deps assembly.
+func (w *networkWiring) deps() networkDeps {
+	return networkDeps{
+		status:     w.info,
+		aps:        w.accessPoints,
+		saved:      w.savedConnections,
+		radio:      w.setRadio,
+		connect:    w.connect,
+		disconnect: w.disconnect,
+	}
+}
+
+// info composes the panel's one-reading view of NetworkManager: what is
+// installed, what is running, and what the wireless side is doing. Each
+// step's partial answer rides along WITH its error, so the tab can show
+// what is true ("nmcli is installed; the service is down") instead of
+// throwing the reading away.
+func (w *networkWiring) info(ctx context.Context) (app.NetworkInfo, error) {
+	info := app.NetworkInfo{Available: w.client.Available(ctx), Radio: app.RadioUnknown}
+	st, err := w.client.Status(ctx)
+	info.NMRunning, info.State, info.Connectivity = st.Running, st.State, st.Connectivity
+	if err != nil {
+		return info, w.fail("status", err)
+	}
+	radio, err := w.client.Radio(ctx)
+	if err != nil {
+		return info, w.fail("radio", err)
+	}
+	info.Radio = radioWord(radio)
+	devices, err := w.client.Devices(ctx)
+	if err != nil {
+		return info, w.fail("devices", err)
+	}
+	info.WirelessDevice, info.ActiveConnection = wirelessDevice(devices)
+	conns, err := w.client.Connections(ctx)
+	if err != nil {
+		return info, w.fail("connections", err)
+	}
+	info.Connections = wifiConnectionNames(conns)
+	return info, nil
+}
+
+// accessPoints mirrors nmcli's scan into the panel's rows. The Saved
+// fields stay zero on purpose: filling them is the controller's join,
+// which is the only place that holds the saved-connection table.
+func (w *networkWiring) accessPoints(ctx context.Context, rescan bool) ([]app.NetworkAP, error) {
+	aps, err := w.client.ListAPs(ctx, rescan)
+	if err != nil {
+		return nil, w.fail("wifi list", err)
+	}
+	out := make([]app.NetworkAP, 0, len(aps))
+	for _, ap := range aps {
+		out = append(out, app.NetworkAP{
+			SSID:     ap.SSID,
+			BSSID:    ap.BSSID,
+			Signal:   ap.Signal,
+			Security: append([]string(nil), ap.Security...),
+			Active:   ap.Active,
+			InUse:    ap.InUse,
+		})
+	}
+	return out, nil
+}
+
+// savedConnections answers the connections the panel may address as NAME
+// → UUID. A failed read logs and answers empty rather than failing:
+// NetworkStatus already reports a broken connection read, and an empty
+// table makes the controller refuse to connect — the safe direction.
+func (w *networkWiring) savedConnections(ctx context.Context) map[string]string {
+	conns, err := w.client.Connections(ctx)
+	if err != nil {
+		w.logf("warn", "network: connections: "+err.Error())
+		return nil
+	}
+	return savedConnectionUUIDs(conns)
+}
+
+// setRadio flips the Wi-Fi radio switch (the tab's toggle).
+func (w *networkWiring) setRadio(ctx context.Context, on bool) error {
+	if err := w.client.SetRadio(ctx, on); err != nil {
+		return w.fail("radio set", err)
+	}
+	return nil
+}
+
+// connect activates a connection NetworkManager already stores. The UUID
+// comes from the controller's own saved table, and the client's argv
+// builder validates it again, so free-form text never enters argv.
+func (w *networkWiring) connect(ctx context.Context, uuid string) error {
+	if err := w.client.Connect(ctx, uuid); err != nil {
+		return w.fail("connect", err)
+	}
+	return nil
+}
+
+// disconnect deactivates the connection the controller resolved; cmd never
+// decides which one that was.
+func (w *networkWiring) disconnect(ctx context.Context, uuid string) error {
+	if err := w.client.Disconnect(ctx, uuid); err != nil {
+		return w.fail("disconnect", err)
+	}
+	return nil
+}
+
+// fail is the taxonomy boundary in both directions: nmcli's own words —
+// already folded to one capped line by the client — go to the log, and the
+// panel gets the app sentinel for the code. Nothing is swallowed.
+func (w *networkWiring) fail(op string, err error) error {
+	w.logf("warn", "network: "+op+": "+err.Error())
+	return networkSentinel(networkErrorCode(err))
+}
+
+// networkSentinel maps one nmcli taxonomy code onto the app-side sentinel
+// the controller reports. Pure by design: it is the single place the two
+// taxonomies meet, and a unit test covers it without touching a process.
+// An unknown code lands in the generic bucket — the panel has a sentence
+// for that, and "unknown" is not one.
+func networkSentinel(code string) error {
+	switch code {
+	case app.NetworkCodeUnavailable:
+		return app.ErrNetworkUnavailable
+	case app.NetworkCodeNotRunning:
+		return app.ErrNetworkNotRunning
+	case app.NetworkCodeDenied:
+		return app.ErrNetworkDenied
+	case app.NetworkCodeNeedsSecrets:
+		return app.ErrNetworkNeedsSecrets
+	default:
+		return app.ErrNetworkFailed
+	}
+}
+
+// networkErrorCode reads the taxonomy code off a client error. Anything
+// that is not a client error is still a failure and gets the generic
+// code: a mapping hole must never turn into a silent success.
+func networkErrorCode(err error) string {
+	var ne *network.Error
+	if !errors.As(err, &ne) {
+		return app.NetworkCodeFailed
+	}
+	return ne.Code
+}
+
+// radioWord translates NM's radio state into the panel's word.
+func radioWord(r network.RadioState) string {
+	switch r {
+	case network.RadioOn:
+		return app.RadioOn
+	case network.RadioOff:
+		return app.RadioOff
+	default:
+		return app.RadioUnknown
+	}
+}
+
+// isWifiType recognizes a wireless row in either vocabulary nmcli
+// prints: the device-status short word ("wifi") and the connection
+// setting name ("802-11-wireless", which `connection show` prints).
+func isWifiType(t string) bool {
+	switch strings.ToLower(strings.TrimSpace(t)) {
+	case "wifi", "802-11-wireless":
+		return true
+	}
+	return false
+}
+
+// wirelessDevice picks the first Wi-Fi device — the panel controls one
+// radio, not a switch — and the connection attached to it.
+func wirelessDevice(devices []network.Device) (name string, active string) {
+	for _, d := range devices {
+		if isWifiType(d.Type) {
+			return d.Interface, d.Connection
+		}
+	}
+	return "", ""
+}
+
+// wifiConnectionNames lists the saved Wi-Fi connection names in NM's
+// order. An unnamed row is dropped: the panel has nothing to show or
+// match for it.
+func wifiConnectionNames(conns []network.Connection) []string {
+	var out []string
+	for _, c := range conns {
+		if isWifiType(c.Type) && c.Name != "" {
+			out = append(out, c.Name)
+		}
+	}
+	return out
+}
+
+// savedConnectionUUIDs maps saved Wi-Fi connection names to their UUIDs,
+// the only identifier nmcli will activate a connection by. A row without
+// a UUID is left out rather than carried as addressable.
+func savedConnectionUUIDs(conns []network.Connection) map[string]string {
+	out := make(map[string]string, len(conns))
+	for _, c := range conns {
+		if isWifiType(c.Type) && c.Name != "" && c.UUID != "" {
+			out[c.Name] = c.UUID
+		}
+	}
+	return out
 }
 
 // --- delivery --------------------------------------------------------------
