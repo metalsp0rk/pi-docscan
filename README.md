@@ -106,30 +106,30 @@ upload queued for the next start.
 
 ## Wi-Fi from the panel
 
-`config.yaml` opts the panel into a Settings **Network** tab (spec
+`config.yaml` opts the panel into a Settings **Network** section (spec
 § Settings → Network, issue #69):
 
 ```yaml
 network:
-  control: true   # show the tab (default false)
+  control: true   # show the section (default false)
   sudo: true      # run nmcli via `sudo -n` (default false; the appliance value)
 ```
 
 On the appliance image that is the whole setup: provisioning installs the
 narrow sudoers rule (`/etc/sudoers.d/docscan`, `visudo`-validated, mode
 `0440`) that lets the `docscan` service account run **exactly** the
-`nmcli` commands the tab issues — nothing wider (`image/README.md` keeps
+`nmcli` commands the section issues — nothing wider (`image/README.md` keeps
 the full contract). Everywhere else, `sudo: false` simply asks
 NetworkManager directly as the running user, and omitting the section
 means the panel never runs `nmcli` at all.
 
-The tab toggles the Wi-Fi radio, lists access points, and connects or
+The section toggles the Wi-Fi radio, lists access points, and connects or
 disconnects **connections NetworkManager already stores** — Wi-Fi
 passwords live only in NM's own root-only storage and never pass through
 docscan, a config file, or a process argument. The first secret for a
 brand-new SSID therefore still needs an operator channel (`nmcli --ask`,
 a keyfile, or SSH on a dev image); after that the panel is enough. If the
-tools are missing the tab says so honestly ("Network control is not
+tools are missing the section says so honestly ("Network control is not
 installed.") and everything else keeps working.
 
 ## Specification

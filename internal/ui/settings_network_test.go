@@ -219,7 +219,7 @@ func seedNet(t *testing.T, h *harness, info app.NetworkInfo, aps []app.NetworkAP
 func openNetwork(t *testing.T, h *harness) *settingsNetworkState {
 	t.Helper()
 	openSettings(t, h)
-	h.st.settings.tab = tabNetwork
+	h.st.settings.page = tabNetwork
 	h.render() // consumes the tab change
 	h.render() // the three cards lay out
 	return &h.st.settings.network
@@ -252,59 +252,64 @@ func waitNetReads(t *testing.T, h *harness, want int) {
 	waitUntil(t, "network reads settled", func() bool { return !h.ctrl.NetworkBusy() })
 }
 
-// --- the tab exists only when the switch is on ------------------------------
+// --- the section exists only when the switch is on ---------------------------
 
 func TestNetworkTabAppearsOnlyWhenEnabled(t *testing.T) {
-	// Default fixture: control off — six cells, no Network word, and
-	// every strip index still lands on its logical tab.
+	// Default fixture: control off — six root rows, no Network word,
+	// and every row still opens its logical section.
 	h := newHarness(t)
 	openSettings(t, h)
 	strip := h.a.tabStrip()
 	if len(strip) != len(allTabs)-1 {
-		t.Fatalf("disabled strip has %d cells, want %d", len(strip), len(allTabs)-1)
+		t.Fatalf("disabled root list has %d rows, want %d", len(strip), len(allTabs)-1)
 	}
 	for _, s := range strip {
 		if s.label == "Network" {
-			t.Fatal("the Network tab must not exist while network.control is off")
+			t.Fatal("the Network section must not exist while network.control is off")
 		}
 	}
-	for i, want := range strip {
-		h.st.settings.tabs.clicks[i].Click()
-		h.render()
-		h.render()
-		if got := h.st.settings.tab; got != want.id {
-			t.Fatalf("cell %d (%s) selected tab %d, want %d", i, want.label, got, want.id)
+	for _, want := range strip {
+		openSection(t, h, want.id)
+		if got := h.st.settings.page; got != want.id {
+			t.Fatalf("row %s opened page %d, want %d", want.label, got, want.id)
 		}
+		backToRoot(t, h)
 	}
-	// A tab the strip never shows cannot stick: it heals to Device.
-	h.st.settings.tab = tabNetwork
+	// A section the list never offers cannot stick: it heals back to
+	// the root list, never to a surprise section.
+	h.st.settings.page = tabNetwork
 	h.render()
-	if h.st.settings.tab != tabDevice {
-		t.Fatalf("a hidden Network tab healed to %d, want Device", h.st.settings.tab)
+	if h.st.settings.page != pageSettingsRoot {
+		t.Fatalf("the vanished Network section healed to %d, want the root list", h.st.settings.page)
 	}
 
-	// Network fixture: seven cells, "Network" exactly between
-	// Destinations and Profiles; clicking the shifted cells must still
-	// pick the right logical tab — index math is the risk here.
+	// Network fixture: seven rows, "Network" exactly between
+	// Destinations and Profiles; tapping each VISUAL position must
+	// still open the right logical section — the shift is the index
+	// risk here, so the loop addresses positions, not ids.
 	h2 := newHarnessNetwork(t)
 	openSettings(t, h2)
 	strip = h2.a.tabStrip()
 	if len(strip) != len(allTabs) {
-		t.Fatalf("enabled strip has %d cells, want %d", len(strip), len(allTabs))
+		t.Fatalf("enabled root list has %d rows, want %d", len(strip), len(allTabs))
 	}
 	if strip[3].label != "Destinations" || strip[4].label != "Network" || strip[5].label != "Profiles" {
 		t.Fatalf("Network must sit between Destinations and Profiles: %v", strip)
 	}
+	if len(h2.st.settings.rootOrder) != len(strip) {
+		t.Fatalf("root list laid out %d rows, want %d", len(h2.st.settings.rootOrder), len(strip))
+	}
 	for i, want := range strip {
-		h2.st.settings.tabs.clicks[i].Click()
-		h2.render()
-		h2.render()
-		if got := h2.st.settings.tab; got != want.id {
-			t.Fatalf("cell %d (%s) selected tab %d, want %d", i, want.label, got, want.id)
+		if h2.st.settings.rootOrder[i] != want.id {
+			t.Fatalf("visual row %d is section %d, want %d (%s)", i, h2.st.settings.rootOrder[i], want.id, want.label)
 		}
 	}
-	if len(h2.st.settings.tabs.clicks) != len(strip) {
-		t.Fatalf("tab bar laid out %d cells, want %d", len(h2.st.settings.tabs.clicks), len(strip))
+	for i, want := range strip {
+		rootRowTap(t, h2, i)
+		if got := h2.st.settings.page; got != want.id {
+			t.Fatalf("row %d (%s) opened page %d, want %d", i, want.label, got, want.id)
+		}
+		backToRoot(t, h2)
 	}
 }
 

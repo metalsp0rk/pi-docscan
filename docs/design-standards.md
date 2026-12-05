@@ -43,9 +43,18 @@ this file changed in the same PR first.
 - **Adjacent targets are separated, always.** Every discrete chip,
   toggle, and picker row carries `chipPad` (2dp) on all sides; the
   surfaces must never touch or read as one connected bar.
-- **Minimum touch size** (`minTouchDp`, 48dp) applies to the whole
+- **Minimum touch size** (`minTouchDp`, 64dp) applies to the whole
   clickable cell — padding belongs to the cell, so the visible chip may
   shrink but the tap zone never does.
+- **Nav cells spend the floor from the inside** (`navRow`, issue #94):
+  the Settings root list is six `minTouchDp` cells plus a header inside
+  480dp, so its face is the cell minus the seam and the interior
+  padding lives inside the floor. The wider interactive rows
+  (`tapRow`) currently stack insets ON TOP of the floor (88px cells —
+  the Gio `Inset`-does-not-lower-Min quirk, see #93); that is fine for
+  popups and short lists, and wrong for the nav list. A row helper
+  that must fit N cells on screen subtracts its insets from the floor
+  by hand.
 - **Disabled means drained.** A disabled control renders muted and
   consumes its own clicks (`chipBar.disable`, `inert`): the look must
   never leak a tap into the controller.
@@ -70,7 +79,7 @@ this file changed in the same PR first.
   destination tests, scanner probes) runs as an async request with a
   busy state — for lists that means emptied + spinner + drained
   controls, fed through the controller's cache. A `scanimage -L` inside
-  a layout pass freezes the whole panel (the Device tab's original
+  a layout pass freezes the whole panel (the Device page's original
   sluggishness; `TestDeviceOptionsNeverCallsDepsDirectly` pins it).
 - **`widget.List` gives elements unbounded width.** Anything doing
   width math inside a list must see the viewport width, captured
@@ -130,8 +139,10 @@ this file changed in the same PR first.
   colors land** — `shell_geometry_test.go` renders the full shell
   through a real GPU context and fails unless Scan is blue in the right
   column, Abort is red there while busy, and the status strip spans the
-  bottom edge. New layout claims need a pixel assertion that fails
-  without them.
+  bottom edge; the Settings root list must be its full stack of
+  64px-pitch cells, unclipped
+  (`TestSettingsRootListGeometryIsAStackOfBigRows`). New layout claims
+  need a pixel assertion that fails without them.
 - **No test strands a scan.** The harnesses (app and ui) drain the
   controller — wait for `BusyNone`, no prompt — before cleanup; cleanups
   are LIFO, so the drain runs before `t.TempDir` removes the spool. A
@@ -149,7 +160,7 @@ this file changed in the same PR first.
   harness frame kills an unrelated test. No UI goroutine may call
   `a.wake` directly.
 - **Local writes wake too.** Only controller changes fire `notify()`;
-  tab indices, selections, dialogs, and sheet/picker flags are UI-local,
+  nav pages, selections, dialogs, and sheet/picker flags are UI-local,
   and the frame that CONSUMES the tap has already committed to painting
   the old state. Every local write must invalidate — Settings does it
   with a whole-screen signature diff (`settingsSig`) so no future card
