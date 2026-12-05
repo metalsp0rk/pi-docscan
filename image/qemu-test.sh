@@ -69,6 +69,17 @@ sha256sum "$(dirname "$0")/../fonts/DejaVuSans.ttf" | awk '{print $1}' \
 	> "$WORK/panel-font.sha256"
 cp "$(dirname "$0")/packages.txt" "$WORK/tiers/packages.txt"
 
+# Driver-profile oracle (issue #98): L1 proves the image against the
+# EXACT rendered staging the builder consumed — build.sh renders the
+# enabled set (or DOCSCAN_DRIVER_PROFILES override) into the build
+# stage, and that stage is the single truth of what THIS image should
+# carry. Absent staging (image built before profiles, or stage
+# pruned) = the honest empty build; L1 asserts that too.
+if [ -d dist/image/driver-oracle ]; then
+	cp -a dist/image/driver-oracle "$WORK/driver"
+	echo "==> driver-profile oracle staged ($(find "$WORK/driver/profiles" -name '*.info' 2>/dev/null | wc -l) profile(s))"
+fi
+
 # Boot tiers need aa64 boot assets: a GRUB EFI image and the GENERIC
 # Alpine kernel (linux-virt) + initramfs + modules. Both the amd64
 # harness container (native qemu speed) and any amd64 apk root would

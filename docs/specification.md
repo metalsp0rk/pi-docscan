@@ -833,6 +833,27 @@ drive" — a hardware revisit (§ Scanner), not a silent workaround.
 The ADS-1200's feeder is simplex; the spec's manual and software
 duplex paths (§ Scanner) are that device's only duplex story.
 
+**Driver profiles.** Device support is data, not architecture. Each
+supported scanner is a *driver profile*: a directory under
+`image/driver-profiles/<slug>/` with a strict-YAML `profile.yaml`
+(the schema is `image/driver-profiles/schema.md`), captured
+`scanimage -L`/`-A` fixtures proving the route and the capability
+floor (§ Scanner), and the host-side configuration the device needs.
+`internal/driverprofiles` is the one reader: it validates the schema,
+proves each profile's fixtures through the app's own discovery
+parsers, and renders the enabled set (`enabled.txt`;
+`DOCSCAN_DRIVER_PROFILES` overrides for dev builds and probes) into a
+generic staging tree — pins, files, sidecar overlays, per-profile
+oracles — that the builder, provisioning and the harness consume. The
+pipeline carries no device-specific conditionals ever, and an empty
+enabled set is the honest default release. The sidecar route shares
+one template (`image/driver-profiles/_sidecar`): a digest-pinned
+amd64 rootfs that profiles overlay with vendor bytes and backend
+registration, plus one OpenRC service assembling and serving every
+enabled sidecar slug. The image build refuses a digest mismatch, and
+the L1 harness proves the built image against the exact render
+byte-for-byte.
+
 ## Security
 
 - No secret in YAML, SQLite, logs, process arguments, or the panel.

@@ -23,6 +23,7 @@ floors=(
 	process=88
 	scan=85
 	spool=85
+	driverprofiles=80
 )
 
 coverdir=$(mktemp -d)

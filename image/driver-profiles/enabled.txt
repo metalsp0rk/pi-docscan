@@ -1,0 +1,9 @@
+# The enabled driver-profile set (issue #98): one slug per line,
+# '#' comments. build.sh renders EXACTLY these profiles into the
+# image; an empty set (today) is the honest release state — no
+# scanner is shipped-enabled until its profile's fixtures are real
+# (#78 lands ads1200 here). The synthetic driverless-stub is the
+# pipeline's test subject, enabled by tests and the harness only
+# (DOCSCAN_DRIVER_PROFILES=driverless-stub), never in a release.
+#
+# Format: <slug> — must name a directory beside this file.

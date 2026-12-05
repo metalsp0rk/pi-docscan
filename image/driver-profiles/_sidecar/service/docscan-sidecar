@@ -1,0 +1,149 @@
+#!/sbin/openrc-run
+# OpenRC service: the x86 sidecar scanner path (issue #98, spec
+# § Appliance image → Scanner drivers on arm64).
+#
+# One generic service serves EVERY sidecar profile: it reads the
+# rendered list /etc/docscan/driver-profiles/sidecar-slugs.txt (the
+# builder staged it; the service never reads a profile.yaml) and
+# assembles one chroot per slug from
+#
+#   /opt/docscan/sidecar/sidecar-rootfs-<digest>.tar.gz   (system partition)
+#   /opt/docscan/sidecar/overlays/<slug>.tar              (vendor bytes + registration)
+#
+# into /var/lib/docscan/sidecar/<slug>/ (data partition, survives
+# re-image), then runs `saned` inside it under qemu user-mode
+# emulation (binfmt `qemu-x86_64`, registered by qemu-binfmt from
+# qemu-openrc — provision enables it with this service). The host
+# reaches it through SANE's `net:` frontend at localhost:6566; saned
+# inside the chroot accepts ONLY loopback clients (saned.conf below).
+# USB reaches the chroot as an ordinary bind-mount of /dev/bus/usb —
+# the kernel keeps device permissions in charge (§ Security: no extra
+# privileges; the docscan user is already in `scanner`/`usb`).
+#
+# Vendor registration files come from the overlay (the profile's
+# contribution, layout contract in this directory's README.md):
+#   opt/driver/vendor.deb        → dpkg-deb -x into the chroot
+#   opt/driver/dll.conf.line     → /etc/sane.d/dll.d/<slug>.conf
+#   opt/driver/etc/sane.d/*      → /etc/sane.d/* inside the chroot
+#   opt/driver/meta              → provenance (rootfs digest)
+# An assembly is stamped with the overlay+rootfs identity; a changed
+# digest re-assembles, an unchanged one is reused (boot stays fast).
+#
+# This script ships as generic plumbing with the template; adding a
+# sidecar device is a profile directory + an enabled.txt line, never
+# an edit here.
+
+#!/sbin/openrc-run
+
+description="x86 user-mode-emulated SANE saned for driver profiles"
+
+SIDECAR_ROOT=${SIDECAR_ROOT:-/var/lib/docscan/sidecar}
+SYSTEM_DIR=${SYSTEM_DIR:-/opt/docscan/sidecar}
+SLUGS=${SIDECAR_SLUGS:-/etc/docscan/driver-profiles/sidecar-slugs.txt}
+BINFMT=/proc/sys/fs/binfmt_misc/qemu-x86_64
+
+depend() {
+	after procfs qemu-binfmt
+	need localmount
+}
+
+_have_slugs() { [ -s "$SLUGS" ]; }
+
+_overlay_digest() { # stable identity of the overlay bytes
+	sha256sum "$SYSTEM_DIR/overlays/$1.tar" 2>/dev/null | cut -d' ' -f1
+}
+
+_assemble() { # $1 slug; fresh chroot from pinned rootfs + overlay
+	slug=$1
+	meta="$SYSTEM_DIR/overlays/$slug.tar"
+	[ -f "$meta" ] || { eerror "sidecar/$slug: no staged overlay"; return 1; }
+	digest=$(_overlay_digest "$slug")
+	stamp="$SIDECAR_ROOT/$slug/.assembled"
+	[ -f "$stamp" ] && [ "$(cat "$stamp")" = "$digest" ] && return 0
+
+	# The rootfs is named by its pinned digest (the render verified it
+	# at build time; the profile .info pins it again for L1).
+	rootfs=$(ls "$SYSTEM_DIR"/sidecar-rootfs-*.tar.gz 2>/dev/null | head -n1)
+	[ -n "$rootfs" ] || { eerror "sidecar/$slug: no template rootfs in $SYSTEM_DIR"; return 1; }
+
+	ewarn "sidecar/$slug: assembling chroot (first boot after install/re-image)"
+	rm -rf "${SIDECAR_ROOT:?}/$slug"
+	mkdir -p "$SIDECAR_ROOT/$slug" || return 1
+	tar -xzf "$rootfs" -C "$SIDECAR_ROOT/$slug" || {
+		eerror "sidecar/$slug: rootfs extract failed"; return 1;
+	}
+	root="$SIDECAR_ROOT/$slug"
+	mkdir -p "$root/dev/bus/usb" "$root/proc" "$root/sys" "$root/tmp" "$root/run"
+
+	# Overlay: vendor package bytes (dpkg-deb under binfmt emulation
+	# is slow but runs — the amd64 dpkg executes transparently),
+	# backend registration, backend configs.
+	tmp="$SIDECAR_ROOT/$slug.replay"
+	rm -rf "$tmp"; mkdir -p "$tmp"
+	tar -xf "$SYSTEM_DIR/overlays/$slug.tar" -C "$tmp" || {
+		eerror "sidecar/$slug: overlay extract failed"; rm -rf "$tmp"; return 1;
+	}
+	if [ -f "$tmp/opt/driver/vendor.deb" ]; then
+		dpkg-deb -x "$tmp/opt/driver/vendor.deb" "$root" || {
+			eerror "sidecar/$slug: vendor package extract failed"; rm -rf "$tmp"; return 1;
+		}
+	fi
+	mkdir -p "$root/etc/sane.d/dll.d"
+	[ -f "$tmp/opt/driver/dll.conf.line" ] &&
+		cp "$tmp/opt/driver/dll.conf.line" "$root/etc/sane.d/dll.d/$slug.conf"
+	if [ -d "$tmp/opt/driver/etc/sane.d" ]; then
+		cp -a "$tmp/opt/driver/etc/sane.d/." "$root/etc/sane.d/"
+	fi
+	rm -rf "$tmp"
+
+	# saned serves loopback ONLY (defence in depth beside the fact
+	# that nothing routes here): sane-net(5)/saned(8) host ACL.
+	printf '127.0.0.1\n::1\n' >"$root/etc/sane.d/saned.conf"
+
+	echo "$digest" >"$stamp"
+	return 0
+}
+
+_start_one() { # $1 slug
+	slug=$1
+	root="$SIDECAR_ROOT/$slug"
+	[ -x "$root/usr/sbin/saned" ] || {
+		eerror "sidecar/$slug: no saned inside the assembled chroot (template missing sane-utils?)"; return 1;
+	}
+	mkdir -p "$root/dev/bus/usb"
+	mountpoint -q "$root/dev/bus/usb" ||
+		mount --bind /dev/bus/usb "$root/dev/bus/usb" || {
+		eerror "sidecar/$slug: cannot bind /dev/bus/usb"; return 1;
+	}
+	start-stop-daemon --start --quiet --name "sidecar-$slug" \
+		-x /usr/sbin/saned --root "$root" -- -a saned || {
+		eerror "sidecar/$slug: saned failed to start under qemu emulation"; return 1;
+	}
+	einfo "sidecar/$slug: saned serving on localhost:6566"
+}
+
+start() {
+	_have_slugs || return 0 # nothing enabled: service is inert by design
+	[ -e "$BINFMT" ] || {
+		# qemu-binfmt should already be up (provision enabled it with
+		# this service); say exactly what is missing rather than fail
+		# mysteriously at exec time.
+		eerror "qemu-x86_64 binfmt is not registered — rc-service qemu-binfmt start"
+		return 1
+	}
+	rc=0
+	for slug in $(cat "$SLUGS"); do
+		_assemble "$slug" && _start_one "$slug" || rc=1
+	done
+	return $rc
+}
+
+stop() {
+	_have_slugs || return 0
+	for slug in $(cat "$SLUGS"); do
+		start-stop-daemon --stop --quiet --name "sidecar-$slug" --retry 5 || true
+		mountpoint -q "$SIDECAR_ROOT/$slug/dev/bus/usb" &&
+			umount "$SIDECAR_ROOT/$slug/dev/bus/usb" || true
+	done
+	return 0
+}

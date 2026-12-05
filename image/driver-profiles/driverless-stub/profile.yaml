@@ -1,0 +1,20 @@
+# Synthetic driverless stub (issue #98). The schema's worked SECOND
+# instance: route driverless contributes nothing to the image — no
+# pins, no config, no sidecar — proving the profile framework
+# generalizes with zero pipeline code changes. The fixtures are
+# hand-written synthetic eSCL captures (no real hardware behind this
+# profile; the ads1200 profile from #78 will carry real captures).
+# This profile is NOT in enabled.txt: it is the pipeline's test
+# subject, not a shipped device.
+slug: driverless-stub
+route: driverless
+match:
+  backend: escl
+  uri_pattern: "escl:"
+capability_floor:
+  feeder: true
+  duplex: auto
+  sizes: [A4, Letter]
+fixtures:
+  list: testdata/scanimage-L.txt
+  caps: testdata/scanimage-A.txt

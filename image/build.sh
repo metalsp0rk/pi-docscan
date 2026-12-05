@@ -54,6 +54,39 @@ inner=$(find "$tmp" -mindepth 1 -maxdepth 1 -type d | head -1)
 cp -a "$inner/." "$STAGE/"
 rm -rf "$tmp"
 
+# --- driver profiles (issue #98): render the enabled set into the stage -------
+# The image consumes ONLY the rendered tree (internal/driverprofiles
+# documents the shape); the builder carries no device logic. The
+# enabled set is image/driver-profiles/enabled.txt;
+# DOCSCAN_DRIVER_PROFILES=slug,slug overrides it (dev builds, harness
+# probes). An empty set is the honest default: no driver support ships.
+if [ -f image/driver-profiles/enabled.txt ] || [ -n "${DOCSCAN_DRIVER_PROFILES:-}" ]; then
+	echo "==> rendering driver profiles"
+	go run ./cmd/driverprofiles render -dir image/driver-profiles -out "$STAGE/driver" \
+		${DOCSCAN_DRIVER_PROFILES:+-profiles "$DOCSCAN_DRIVER_PROFILES"}
+	if [ -s "$STAGE/driver/sidecar-slugs.txt" ]; then
+		# Sidecar profiles pin the shared template rootfs by digest
+		# (spec § Appliance image). Resolve dist/sidecar/, building the
+		# template once if absent, and stage exactly the pinned bytes.
+		mkdir -p "$STAGE/driver/sidecar"
+		for slug in $(cat "$STAGE/driver/sidecar-slugs.txt"); do
+			sha=$(sed -n 's/^sidecar=//p' "$STAGE/driver/profiles/$slug.info")
+			rootfs="dist/sidecar/sidecar-rootfs-$sha.tar.gz"
+			if [ ! -f "$rootfs" ]; then
+				echo "==> sidecar rootfs absent; building the shared template"
+				image/driver-profiles/_sidecar/build.sh
+			fi
+			[ -f "$rootfs" ] || {
+				echo "sidecar rootfs $rootfs still absent — see image/driver-profiles/_sidecar/README.md" >&2
+				exit 1
+			}
+			have=$(sha256sum "$rootfs" | cut -d' ' -f1)
+			[ "$have" = "$sha" ] || { echo "sidecar rootfs digest mismatch: $rootfs is $have, profile pins $sha" >&2; exit 1; }
+			cp "$rootfs" "$STAGE/driver/sidecar/"
+		done
+	fi
+fi
+
 # --- dev profile: the build-log password (spec: printed, never a file) -------
 dev_env=()
 if [ "$PROFILE" = dev ]; then
@@ -114,6 +147,15 @@ if grep -rInE 'ghp_[A-Za-z0-9_]{20,}|github_pat_[A-Za-z0-9_]{20,}|-----BEGIN [A-
 fi
 rm -rf "$scan"
 echo "==> text-file secrets scan of /etc, /usr/share/docscan, /var/lib/docscan: clean"
+
+# The driver render SURVIVES the stage prune as the harness oracle
+# (#98): qemu-test.sh proves the image against exactly these bytes.
+# The last build's oracle is the current image's; a stage pruned by
+# an interrupted build simply means "no profiles rendered".
+rm -rf "$OUT/driver-oracle"
+if [ -d "$STAGE/driver" ]; then
+	cp -a "$STAGE/driver" "$OUT/driver-oracle"
+fi
 
 # Drop the big intermediates from the deliverables.
 rm -rf "$OUT/stage" "$OUT/boot-tree"

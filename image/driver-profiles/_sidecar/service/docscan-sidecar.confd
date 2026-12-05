@@ -1,0 +1,12 @@
+# /etc/conf.d/docscan-sidecar — knobs for the x86 sidecar service
+# (issue #98). Defaults are the image layout; overrides belong to
+# development, not to devices: a released appliance never edits this.
+
+# Where chroots are assembled (data partition; survives re-image).
+SIDECAR_ROOT=/var/lib/docscan/sidecar
+
+# Where the build staged the pinned rootfs and profile overlays.
+SYSTEM_DIR=/opt/docscan/sidecar
+
+# Rendered list of enabled sidecar slugs (builder output, not a config).
+SIDECAR_SLUGS=/etc/docscan/driver-profiles/sidecar-slugs.txt
