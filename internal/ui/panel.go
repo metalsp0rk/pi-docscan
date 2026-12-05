@@ -188,8 +188,18 @@ func (a *App) tick(done <-chan struct{}) {
 func (a *App) render(th *material.Theme, st *panelState, gtx layout.Context) {
 	snap := a.ctrl.Snapshot()
 	screen := func(gtx layout.Context) layout.Dimensions {
+		// Settings screen edge (issue #94): leaving clears the flag so
+		// the next open re-enters at the root item list, never on a
+		// stale section page.
+		if !snap.SettingsOpen {
+			st.settingsWasOpen = false
+		}
 		switch {
 		case snap.SettingsOpen:
+			if !st.settingsWasOpen {
+				st.settingsWasOpen = true
+				st.settings.page = pageSettingsRoot
+			}
 			a.layoutSettings(th, st, gtx, snap)
 		case snap.Screen == app.ScreenWorking:
 			a.layoutWorking(th, st, gtx, snap)
@@ -226,11 +236,17 @@ type panelState struct {
 	check    checkState
 	sent     widget.Clickable
 	settings settingsState
-	thumbs   *thumbCache
+	// settingsWasOpen tracks the Settings screen edge so the gear always
+	// reopens at the root list (issue #94): deeper nav never hides
+	// behind a reopen.
+	settingsWasOpen bool
+	thumbs          *thumbCache
 }
 
 func newPanelState() *panelState {
-	return &panelState{thumbs: newThumbCache(24)}
+	st := &panelState{thumbs: newThumbCache(24)}
+	st.settings.page = pageSettingsRoot // the root item list (issue #94)
+	return st
 }
 
 type readyState struct {

@@ -11,25 +11,59 @@ import (
 	"github.com/metalsp0rk/pi-docscan/internal/app"
 )
 
-// The tabbed settings screen (issue #58; six tabs, plus issue #69's
-// conditional Network tab): tab switching, pipeline toggle + sub-menu
-// round trip, and the Profiles New/Apply/Delete flow driven through real
-// clickables. The strip is built per frame (Network appears only when
-// network.control is on), so click tests address cells through tabAt,
-// never through the logical tab constant.
+// The hierarchical settings screen (issue #94, on the tab lineage of
+// #58, #68, #66, #69): a root item list of sections, each section a
+// full page, three-level Back — popup swallows, section returns to the
+// list, list leaves Settings. The list is built per frame (the Network
+// row appears only when network.control is on) and addresses its rows
+// by the LOGICAL section id, so nav tests tap through real root rows
+// (openSection), never by assigning the page — except where a test
+// deliberately pokes state to prove healing.
 
-// tabAt maps a logical tab to its cell index in this controller's
-// visible strip: with the Network tab on, every label behind
-// Destinations shifts one place (issue #69). -1 means the strip does
-// not offer that tab.
-func tabAt(h *harness, id int) int {
-	h.t.Helper()
-	for i, t := range h.a.tabStrip() {
-		if t.id == id {
-			return i
-		}
+// openSection taps the root list's row for one logical section and
+// lands on its page. The row MUST exist: it is created during layout,
+// so a missing row means the list never rendered one (which is itself
+// the bug a nav test wants to catch).
+func openSection(t *testing.T, h *harness, id int) {
+	t.Helper()
+	row, ok := h.st.settings.rootRows[id]
+	if !ok {
+		t.Fatalf("root list laid out no row for section %d", id)
 	}
-	return -1
+	row.Click()
+	h.render() // consumes the tap: page changes
+	h.render() // the section's cards lay out
+}
+
+// backToRoot clicks the header Back and asserts it returned to the
+// root list (closing Settings is the caller's assertion).
+func backToRoot(t *testing.T, h *harness) {
+	t.Helper()
+	h.st.settings.back.Click()
+	h.render()
+	h.render() // the root list lays out again
+	if h.st.settings.page != pageSettingsRoot {
+		t.Fatalf("Back from a section went to page %d, want the root list", h.st.settings.page)
+	}
+	if !h.ctrl.Snapshot().SettingsOpen {
+		t.Fatal("Back from a section must stay in Settings")
+	}
+}
+
+// rootRowTap taps the root-list row VISUALLY laid out at position i,
+// read through the list's own order seam. Rows are addressed by the
+// logical id, so a test that goes through the laid-out order cannot
+// confuse a shifted position with the wrong section (#69's risk,
+// preserved from the strip tests).
+func rootRowTap(t *testing.T, h *harness, i int) {
+	t.Helper()
+	order := h.st.settings.rootOrder
+	if i >= len(order) {
+		t.Fatalf("root list laid out %d rows, no position %d", len(order), i)
+	}
+	h.st.settings.rootRows[order[i]].Click()
+	h.render() // consumes the tap
+	h.render() // the section lays out
 }
 
 func openSettings(t *testing.T, h *harness) {
@@ -38,38 +72,97 @@ func openSettings(t *testing.T, h *harness) {
 	h.render()
 	h.st.ready.gear.Click()
 	h.waitFor("settings open", func(s app.Snapshot) bool { return s.SettingsOpen })
-	h.render() // lays out the header, tab bar, and Device cards
+	h.render() // lays out the header and the root item list
 }
 
-func TestSettingsTabsSwitch(t *testing.T) {
+func TestSettingsItemListOpensSectionsAndBackReturns(t *testing.T) {
 	h := newHarness(t)
 	openSettings(t, h)
 
-	tabs := h.st.settings.tabs
-	if want := len(h.a.tabStrip()); len(tabs.clicks) != want {
-		t.Fatalf("tab bar laid out %d cells, want %d", len(tabs.clicks), want)
+	if want := len(h.a.tabStrip()); len(h.st.settings.rootRows) != want {
+		t.Fatalf("root list laid out %d rows, want %d", len(h.st.settings.rootRows), want)
 	}
-	tabs.clicks[tabAt(h, tabProfiles)].Click()
-	h.render() // consumes the tap
-	h.render() // lays out the Profiles tab
+	openSection(t, h, tabProfiles)
 	if len(h.st.settings.profiles.rows) < 2 {
-		t.Fatalf("profiles tab listed %d rows, want the config's 2", len(h.st.settings.profiles.rows))
+		t.Fatalf("profiles page listed %d rows, want the config's 2", len(h.st.settings.profiles.rows))
 	}
 	if h.st.settings.profiles.selected == "" {
-		t.Error("Profiles tab must default the selection to the active profile")
+		t.Error("Profiles page must default the selection to the active profile")
 	}
-	tabs.clicks[tabAt(h, tabDevice)].Click()
+	backToRoot(t, h)
+	openSection(t, h, tabDevice)
+	if h.st.settings.page != tabDevice {
+		t.Fatalf("page = %d, want Device", h.st.settings.page)
+	}
+	backToRoot(t, h)
+	// Back on the root list leaves Settings to Ready.
+	h.st.settings.back.Click()
+	h.waitFor("settings closed", func(s app.Snapshot) bool { return !s.SettingsOpen })
+}
+
+// TestSettingsGearAlwaysReopensAtRoot: deeper nav never hides behind a
+// reopen (issue #94).
+func TestSettingsGearAlwaysReopensAtRoot(t *testing.T) {
+	h := newHarness(t)
+	openSettings(t, h)
+	openSection(t, h, tabProfiles)
+	h.ctrl.CloseSettings()
+	h.waitFor("settings closed", func(s app.Snapshot) bool { return !s.SettingsOpen })
+	h.render()
+	h.ctrl.OpenSettings()
+	h.waitFor("settings open", func(s app.Snapshot) bool { return s.SettingsOpen })
+	h.render()
+	if h.st.settings.page != pageSettingsRoot {
+		t.Fatalf("reopened Settings on page %d, want the root list", h.st.settings.page)
+	}
+}
+
+// TestSettingsBackSwallowedByPopup (issue #94): while a popup is open,
+// Back belongs to the popup — it neither moves the page nor leaves
+// Settings. The popup's own ✕ still closes it, and Back then works
+// normally.
+func TestSettingsBackSwallowedByPopup(t *testing.T) {
+	h := newHarness(t)
+	seedConnectedDevice(t, h)
+	openSettings(t, h)
+	openSection(t, h, tabCapture)
+
+	c := &h.st.settings.capture
+	c.resBtn.Click()
+	h.render() // consumes the tap
+	h.render() // popup lays out
+	if !c.dd.open {
+		t.Fatal("fixture: the Resolution popup must be open")
+	}
+
+	h.st.settings.back.Click()
 	h.render()
 	h.render()
-	if h.st.settings.tab != tabDevice {
-		t.Fatalf("tab = %d, want Device", h.st.settings.tab)
+	if !c.dd.open {
+		t.Fatal("Back must not close a popup that owns the screen")
 	}
+	if h.st.settings.page != tabCapture {
+		t.Fatalf("Back moved the page to %d while a popup was open", h.st.settings.page)
+	}
+	if !h.ctrl.Snapshot().SettingsOpen {
+		t.Fatal("Back left Settings while a popup was open")
+	}
+
+	c.dd.cancel.Click()
+	h.render()
+	h.render()
+	if c.dd.open {
+		t.Fatal("✕ must close the popup")
+	}
+	backToRoot(t, h)
+	h.st.settings.back.Click()
+	h.waitFor("settings closed", func(s app.Snapshot) bool { return !s.SettingsOpen })
 }
 
 func TestSettingsPipelineToggleAndSubmenu(t *testing.T) {
 	h := newHarness(t)
 	openSettings(t, h)
-	h.st.settings.tab = tabPipeline
+	h.st.settings.page = tabPipeline
 	h.render()
 
 	// The active profile (Letter) starts deskew ON (pipeline default).
@@ -126,7 +219,7 @@ func activeDetail(c *app.Controller) app.ProfileDetail {
 func TestSettingsProfilesNewApplyUpdateDelete(t *testing.T) {
 	h := newHarness(t)
 	openSettings(t, h)
-	h.st.settings.tab = tabProfiles
+	h.st.settings.page = tabProfiles
 	h.render()
 
 	pst := &h.st.settings.profiles
@@ -201,7 +294,8 @@ func detailIDUI(c *app.Controller, id string) app.ProfileDetail {
 
 func TestSettingsDeviceTabMaintenance(t *testing.T) {
 	h := newHarness(t)
-	openSettings(t, h) // Device is the default tab
+	openSettings(t, h)
+	openSection(t, h, tabDevice) // the Device page behind the root list
 
 	d := &h.st.settings.device
 	d.retry.Click()
@@ -258,9 +352,8 @@ func TestSettingsLocalChangesWakeThePanel(t *testing.T) {
 		t.Fatalf("idle Settings frame woke %d times (wake loop)", n)
 	}
 
-	// The frame that consumes a tab tap must schedule the repaint.
-	h.st.settings.tabs.clicks[tabAt(h, tabProfiles)].Click()
-	h.render()
+	// The frame that consumes a root-list tap must schedule the repaint.
+	openSection(t, h, tabProfiles)
 	if atomic.LoadInt32(&wakes) == 0 {
 		t.Fatal("the frame applying a local change must invalidate")
 	}
@@ -377,6 +470,7 @@ func waitUntil(t *testing.T, what string, cond func() bool) {
 func TestDeviceTabRescanSpinner(t *testing.T) {
 	h := newHarness(t)
 	openSettings(t, h)
+	openSection(t, h, tabDevice) // the spinner lives on the Device page
 
 	// Seed the cache: refresh + one token completes one enumeration.
 	h.ctrl.RequestDeviceRefresh(context.Background())
@@ -449,7 +543,7 @@ func TestCaptureTabOffersDeviceResolutions(t *testing.T) {
 	h := newHarness(t)
 	seedConnectedDevice(t, h)
 	openSettings(t, h)
-	h.st.settings.tab = tabCapture
+	h.st.settings.page = tabCapture
 	h.render()
 	h.render()
 
@@ -494,7 +588,7 @@ func TestCaptureTabCancelKeepsSetting(t *testing.T) {
 	h := newHarness(t)
 	seedConnectedDevice(t, h)
 	openSettings(t, h)
-	h.st.settings.tab = tabCapture
+	h.st.settings.page = tabCapture
 	h.render()
 	h.render()
 
@@ -533,7 +627,7 @@ func TestCaptureTabCancelKeepsSetting(t *testing.T) {
 func TestCaptureTabProfilePicker(t *testing.T) {
 	h := newHarness(t)
 	openSettings(t, h)
-	h.st.settings.tab = tabCapture
+	h.st.settings.page = tabCapture
 	h.render()
 	h.render()
 
@@ -565,7 +659,7 @@ func TestCaptureTabProfilePicker(t *testing.T) {
 func TestCaptureTabFallbackNote(t *testing.T) {
 	h := newHarness(t)
 	openSettings(t, h) // scanner is "Test Scanner": no cache entry, no caps
-	h.st.settings.tab = tabCapture
+	h.st.settings.page = tabCapture
 	h.render()
 	h.render()
 	ch := h.ctrl.ProfileFieldOptions()
@@ -583,7 +677,7 @@ func TestCaptureTabSourcePin(t *testing.T) {
 	h := newHarness(t)
 	seedConnectedDevice(t, h)
 	openSettings(t, h)
-	h.st.settings.tab = tabCapture
+	h.st.settings.page = tabCapture
 	h.render()
 	h.render()
 
@@ -639,7 +733,7 @@ func TestCaptureTabSourcePin(t *testing.T) {
 func openKeyboard(t *testing.T, h *harness) {
 	t.Helper()
 	openSettings(t, h)
-	h.st.settings.tab = tabProfiles
+	h.st.settings.page = tabProfiles
 	h.render()
 	h.render()
 	h.st.settings.profiles.newOne.Click()
@@ -713,7 +807,7 @@ func TestKeyboardCancelCreatesNothing(t *testing.T) {
 func TestKeyboardRename(t *testing.T) {
 	h := newHarness(t)
 	openSettings(t, h)
-	h.st.settings.tab = tabProfiles
+	h.st.settings.page = tabProfiles
 	h.render()
 	h.render()
 	pst := &h.st.settings.profiles
@@ -755,7 +849,7 @@ func TestKeyboardRename(t *testing.T) {
 func TestPipelineDeskewKnob(t *testing.T) {
 	h := newHarness(t)
 	openSettings(t, h)
-	h.st.settings.tab = tabPipeline
+	h.st.settings.page = tabPipeline
 	h.render()
 	h.render()
 
@@ -791,7 +885,7 @@ func TestPipelineDeskewKnob(t *testing.T) {
 func TestPipelineSharpenKnob(t *testing.T) {
 	h := newHarness(t)
 	openSettings(t, h)
-	h.st.settings.tab = tabPipeline
+	h.st.settings.page = tabPipeline
 	h.render()
 	h.render()
 

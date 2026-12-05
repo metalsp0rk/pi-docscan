@@ -154,12 +154,23 @@ One line: sent, or saved and waiting. Then return to Ready after a few seconds (
 
 Reachable from the gear on Ready. It may use a keyboard later. v1 does not need one for scanning, and free-text setup is the YAML file, edited over SSH or another channel the operator already has.
 
-Settings is a strip of tabs under the header (issue #58; the Network tab
-joins it only when `network.control` is on, issue #69); Back always leaves
-Settings, and a sub-menu's Back returns to its tab.
+Settings is a hierarchical menu (issue #94, replacing the tab strip of
+issue #58). Opening it shows a **root item list** — one full-width row
+per section, in this order: Device, Capture, Pipeline, Destinations,
+Network, Profiles, Log. The Network row exists only when
+`network.control` is on (issue #69), and rows are identified by their
+section, never by position, so a growing list never shifts a tap
+sideways. Tapping a row opens that section as its own full page; a
+section's content and popups behave as one screen.
+
+**Back is three-level**: while a popup is open it belongs to the popup
+(the #67 modality) and Back does nothing else; on a section page — or a
+section's sub-menu — Back returns to the root item list; on the list,
+Back leaves Settings. The gear always reopens at the root list; nav
+depth never hides behind a reopen.
 
 **Capture** (issue #68, the old "Settings of PROFILE_NAME" pane, now its
-own tab): pick which profile to configure, then set its page size, mode
+own section): pick which profile to configure, then set its page size, mode
 and resolution with dropdown popups (the #67 component: pending until
 ✓, ✕ keeps the previous choice). The options come from the connected
 device's **stored capabilities** — captured during discovery and re-scan
@@ -180,14 +191,14 @@ probe reported. Below, the detected and configured devices; tap selects
 one. **Retry** re-probes the current
 choice, **Re-scan** re-enumerates devices, and **Service restart**
 restarts `scanner.services` (an honest sentence when none are
-configured). The tab reads an in-memory device list the scan subsystem
+configured). The section reads an in-memory device list the scan subsystem
 feeds asynchronously (once at startup, then on Re-scan); while a probe
 runs the list is empty and a spinner says "Searching for devices…" —
 the panel never waits on hardware.
 
 **Pipeline.** One padded row per stage — Deskew, Sharpen, Text
 recognition — with an on/off toggle and an **Options** button opening
-that stage's sub-menu (back returns to this tab). Edits land on the
+that stage's sub-menu (Back returns to this section). Edits land on the
 profile Ready is scanning with, and the card says so. OCR's sub-menu
 picks Auto/On/Off. Deskew's offers the ± **search range** and Sharpen's
 the **strength** (issue #60), both as dropdown popups over the same
@@ -201,8 +212,8 @@ still says so instead of inventing knobs.
 the host respond" (required for paperless and SFTP; a path has no host
 to answer); **Make default** sets what a fresh boot pre-selects.
 
-**Network** (issue #69; the tab exists only when `network.control` is on,
-§ Configuration). Three cards, the Device tab's async discipline point for
+**Network** (issue #69; the section exists only when `network.control` is on,
+§ Configuration). Three cards, the Device section's async discipline point for
 point: layout reads a cached snapshot, every `nmcli` read or change runs
 as an async request with the controls muted-and-drained and a spinner —
 "Searching for networks…" while the first read runs. **Wi-Fi**: On/Off
@@ -217,7 +228,7 @@ point ("Hidden network" for a hidden SSID) with signal, security, and a
 on the selection. Only a **saved** row selects: tapping a network with no
 stored secret says "That network needs a password. Set it over SSH." and
 leaves Connect drained — the panel never asks for, stores, or passes a
-password (§ Security), and the on-screen keyboard stays off this tab.
+password (§ Security), and the on-screen keyboard stays off this section.
 Connections are addressed by their NetworkManager UUID, which the panel
 never displays.
 
@@ -232,7 +243,7 @@ profile keeps the rename for the session until Update. Delete asks for
 confirmation first, and a deleted YAML profile stays deleted via a
 tombstone; Apply activates the selection; Update saves the current
 settings into it so they survive restart.
-The device object behind the Device and Capture tabs holds, per
+The device object behind the Device and Capture sections holds, per
 discovered device, its name and — when `scanimage -A` answered — its
 sources, modes, resolutions and page sizes. Nothing in the panel asks
 the driver directly (design standards: layout never blocks; hardware
@@ -246,16 +257,16 @@ the session until Update. The last profile cannot be deleted.
 **Log.** The service's own lines — job transitions, destination
 results, device probes, stage notes — newest first, read from a
 fixed-size in-memory ring (issue #66). The ring is fed ONLY by the
-logging sink (§ Logging); the tab is a viewer and cannot feed itself:
+logging sink (§ Logging); the section is a viewer and cannot feed itself:
 a rendered line is not an event, and anything emitted from the log
 view's own path carries the reserved `ui.log:` category, which the
 sink keeps out of the ring (the journal still records it). **Show**
 sets the verbosity floor — Normal hides debug lines, Debug shows them
 — as a dropdown popup; **Clear** empties the in-memory window (the
-journal on disk keeps everything, and the tab says so); paging uses
+journal on disk keeps everything, and the section says so); paging uses
 page buttons, never a drag claim, so taps stay alive on touch. When
-the caps had to drop lines the tab reports the count honestly. The
-Log tab belongs to Settings and never appears on Ready, Working, or
+the caps had to drop lines the section reports the count honestly. The
+Log section belongs to Settings and never appears on Ready, Working, or
 Check.
 
 The queue lives on Ready (badge → sheet with retry/discard), not in
@@ -337,7 +348,7 @@ Parsing must tolerate backends that spell the same idea differently (`ADF Duplex
 | Both sides | Flatbed only | For each sheet: front, prompt to turn that sheet over, back. Then the next sheet, if Whole stack. |
 
 A profile may **pin the source** (issue #75): `source: "Flatbed"` (or
-any name the device reports, learned from the Capture tab). A pin
+any name the device reports, learned from the Capture section). A pin
 replaces the matrix above for the first pass, matched case-insensitively
 and replayed in the device's own spelling; a pin the connected device
 does not report is an honest failure at scan start — never a silent
@@ -380,7 +391,7 @@ Output of capture is one image file per page in the spool, PNG or the lossless f
 
 ### Deskew
 
-Projection-profile deskew on a grayscale copy of the page. Search a small angle range (`pipeline.deskew_angle_range`, one of ±2, ±5, ±10 — the shipped default — or ±15 degrees, step 0.1, refined once around the best hit; the Pipeline tab's Deskew options offer the same set). Rotate the original color page by the winning angle and fill the margins with white. If the confidence is below the implementation's recorded threshold, return the page unchanged. The threshold is a named constant with a comment that says how it was chosen, not a magic number scattered through the function.
+Projection-profile deskew on a grayscale copy of the page. Search a small angle range (`pipeline.deskew_angle_range`, one of ±2, ±5, ±10 — the shipped default — or ±15 degrees, step 0.1, refined once around the best hit; the Pipeline section's Deskew options offer the same set). Rotate the original color page by the winning angle and fill the margins with white. If the confidence is below the implementation's recorded threshold, return the page unchanged. The threshold is a named constant with a comment that says how it was chosen, not a magic number scattered through the function.
 
 ### Sharpen
 
@@ -523,7 +534,7 @@ scanner:
   device: auto
   timeout: 120s
   adf_reverses_stack: false
-  services: [saned]   # optional; what "Service restart" restarts (Device tab)
+  services: [saned]   # optional; what "Service restart" restarts (Device section)
 
 pipeline:
   deskew: true
@@ -581,7 +592,7 @@ ui:
 state:
   db: /var/lib/docscan/state.db
 
-# network:                  # optional; omitted = both false = no Network tab
+# network:                  # optional; omitted = both false = no Network section
 #   control: false          # on the appliance: true (issue #69)
 #   sudo: false             # on the appliance: true — the narrow sudoers contract
 ```
@@ -592,11 +603,11 @@ Profiles are keyed by a UUID (`profiles[].id`), and the name is for display
 only: two profiles may share a name. A YAML profile without an id gets one
 on load; once the panel Updates a profile, the assigned id is kept in the
 state database so it stops moving. `scanner.services` lists the service
-units (systemd or OpenRC) that the Device tab's "Service restart"
+units (systemd or OpenRC) that the Device section's "Service restart"
 restarts; empty (default) means the button honestly reports that nothing
 is configured.
 
-`network.control` (default false) shows the Settings **Network** tab
+`network.control` (default false) shows the Settings **Network** section
 (issue #69); `network.sudo` (default false) runs its `nmcli` commands via
 `sudo -n`, which is how the appliance reaches NetworkManager under the
 narrow sudoers rule (§ Appliance image → First boot). Omitted, the panel
@@ -613,7 +624,7 @@ Startup also checks, without failing the process unless noted:
 | `scanimage` on `PATH` | Start. Scan disabled. |
 | A scanner device | Start. Scan disabled. |
 | `tesseract` on `PATH` | Start. OCR toggles show unavailable. |
-| `nmcli` — with `sudo` too when `network.sudo` — when `network.control` is on | Start. The Network tab reports itself unavailable. |
+| `nmcli` — with `sudo` too when `network.sudo` — when `network.control` is on | Start. The Network section reports itself unavailable. |
 | Destination host | Start. That destination can still be selected. Jobs queue. |
 
 Environment file `/etc/docscan/environment`, mode `0600`, owner `docscan`:
@@ -847,11 +858,11 @@ duplex paths (§ Scanner) are that device's only duplex story.
 | Upload retryable | "Saved on this device. It will send when it can." Queue count on Ready. |
 | Upload rejected | "Paperless refused this document." or "Not allowed to send to Paperless." No retry loop. |
 | Duplicate on paperless | "Already in Paperless." No retry. |
-| Network control not installed (nmcli/sudo absent) | Network tab: "Network control is not installed." Everything else works. |
-| NetworkManager not running | Network tab: "The network service is not running." |
-| The sudoers rule refuses the panel | Network tab: "Network control is not allowed from the panel." |
-| Wi-Fi target has no stored password | Network tab: "That network needs a password. Set it over SSH." No prompt, no retry. |
-| No wireless adapter | Network tab: "No wireless adapter was found." |
+| Network control not installed (nmcli/sudo absent) | Network section: "Network control is not installed." Everything else works. |
+| NetworkManager not running | Network section: "The network service is not running." |
+| The sudoers rule refuses the panel | Network section: "Network control is not allowed from the panel." |
+| Wi-Fi target has no stored password | Network section: "That network needs a password. Set it over SSH." No prompt, no retry. |
+| No wireless adapter | Network section: "No wireless adapter was found." |
 
 Internal errors keep a stable code in the log (`scan_failed`, `dest_unauthorized`, `spool_full`) so support can ask for one word. The panel does not show the code.
 

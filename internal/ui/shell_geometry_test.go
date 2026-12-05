@@ -220,6 +220,79 @@ func TestSettingsGeometryBackIsSeparated(t *testing.T) {
 	}
 }
 
+// TestSettingsRootListGeometryIsAStackOfBigRows (issue #94): the root
+// item list replaced the tab strip. Proof by pixels that it is a
+// vertical stack of full-width cells — each at least the 64dp touch
+// floor, visibly separated, all below the header — measured down the
+// mid-column, where the default fixture paints nothing but row faces.
+func TestSettingsRootListGeometryIsAStackOfBigRows(t *testing.T) {
+	gl := glWindow(t)
+	defer gl.Release()
+	h := newHarness(t)
+	openSettings(t, h)
+
+	s := shellScreenshot(t, h, gl)
+
+	type run struct{ top, bottom int }
+	var runs []run
+	in, top := false, 0
+	for y := 0; y < py; y++ {
+		on := s.isNear(400, y, rgbSurface, 8)
+		if on && !in {
+			in, top = true, y
+		} else if !on && in {
+			in = false
+			runs = append(runs, run{top, y - 1})
+		}
+	}
+	if in {
+		runs = append(runs, run{top, py - 1})
+	}
+	if want := len(h.a.tabStrip()); len(runs) != want {
+		t.Fatalf("mid-column surface runs = %d (%v), want %d root rows", len(runs), runs, want)
+	}
+	// The touch target is the CELL: face + its chipPad seam, measured
+	// as the pitch between row tops (navRow spends the 64dp floor from
+	// the inside so six cells fit the panel; see controls.go).
+	for i, r := range runs {
+		if r.top < 44 {
+			t.Errorf("row %d starts at y=%d, want below the header", i, r.top)
+		}
+		if hh := r.bottom - r.top + 1; hh < 58 {
+			t.Errorf("row %d face is %dpx tall, want ≥58 (64dp cell minus its seam)", i, hh)
+		}
+	}
+	for i := 1; i < len(runs); i++ {
+		if pitch := runs[i].top - runs[i-1].top; pitch < 64 {
+			t.Errorf("cell pitch between rows %d and %d is %dpx, want ≥64 (min touch)", i-1, i, pitch)
+		}
+		if seam := runs[i].top - runs[i-1].bottom - 1; seam < 2 || seam > 8 {
+			t.Errorf("seam %d = %dpx, want a visible 2-8px separator", i, seam)
+		}
+	}
+	// Six cells + header FIT the 480 panel: no row may be clipped.
+	if last := runs[len(runs)-1]; last.bottom > py-8 {
+		t.Errorf("last row ends at y=%d (panel is %d tall): the root list does not fit without scrolling", last.bottom, py)
+	}
+
+	// Tapping a row opens its section: the Capture page (visual row 2)
+	// carries cards below the header and stayed inside Settings.
+	if h.st.settings.rootOrder[1] != tabCapture {
+		t.Fatalf("visual row 1 is section %d, want Capture", h.st.settings.rootOrder[1])
+	}
+	rootRowTap(t, h, 1)
+	s2 := shellScreenshot(t, h, gl)
+	if n := s2.countNear(20, 80, 780, 160, rgbSurface, 8); n < 4000 {
+		t.Errorf("Capture page top card band has only %d surface px; the section page did not lay out", n)
+	}
+	if !h.ctrl.Snapshot().SettingsOpen {
+		t.Fatal("opening a section must stay in Settings")
+	}
+	if h.st.settings.page != tabCapture {
+		t.Fatalf("page = %d, want Capture", h.st.settings.page)
+	}
+}
+
 // longestRun measures the longest horizontal run of col at row y,
 // early-exiting above `maxw` with the window width so a strip is caught.
 func (s *shot) longestRun(y int, col [3]int, x0, maxw, tol int) int {

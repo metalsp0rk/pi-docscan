@@ -133,6 +133,34 @@ func tapRow(gtx layout.Context, b *widget.Clickable, content layout.Widget) (lay
 	return dims, clicked
 }
 
+// navRow is the Settings root list's tap cell (issue #94). It is the
+// tapRow grammar with ONE sizing difference: the min-touch floor
+// covers the whole cell INCLUDING its insets, not just the face under
+// them. Gio's layout.Inset does not lower Min, so tapRow's insets
+// stack on top of its floor (the #93 discovery: 88px cells); six nav
+// cells plus the header must fit the 480dp panel, so the floor is
+// spent from the inside: cell = minTouchDp, face = cell minus the
+// chipPad seam, interior padding inside the face. Grammar carried
+// over verbatim: rounded surface face, rowInnerPad interior, chipPad
+// seam, content on the centerline. The Clickable wraps the whole
+// cell, so the touch target is the full floor.
+func navRow(gtx layout.Context, b *widget.Clickable, content layout.Widget) (layout.Dimensions, bool) {
+	clicked := b.Clicked(gtx)
+	dims := b.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+		return layout.UniformInset(chipPad).Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+			floor := minHeight(gtx, minTouchDp-2*chipPad) // face floor: the cell floor minus the seam
+			// Subtract the interior insets from the floor by hand
+			// (Inset leaves Min alone), so the face measures the
+			// floor and the cell measures minTouchDp exactly.
+			floor.Constraints.Min.Y -= 2 * floor.Dp(rowInnerPad)
+			return paintBehind(floor, T.surface, floor.Dp(8), func(gtx layout.Context) layout.Dimensions {
+				return layout.UniformInset(rowInnerPad).Layout(gtx, content)
+			})
+		})
+	})
+	return dims, clicked
+}
+
 // inert renders a disabled control: right size, greyed, events drained so
 // the tap cannot leak under it (spec § Ready: Scan disabled with a
 // one-line reason).

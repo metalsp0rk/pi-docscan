@@ -23,16 +23,18 @@ import (
 )
 
 // Settings: the gear, not a fifth scan-path mode (spec § The panel →
-// Settings). Tabs (issues #58, #68, #66, #69): Device, Capture, Pipeline,
-// Destinations, Network, Profiles, Log. The Network tab EXISTS ONLY when
-// network.control is on, so the strip is built per frame from the
-// controller — and everything downstream addresses tabs by the logical
-// constant, never by a strip position. Back in the header always leaves
-// Settings; a sub-menu's Back returns to its tab.
+// Settings). A root item list of sections — Device, Capture, Pipeline,
+// Destinations, Network, Profiles, Log (issues #58, #68, #66, #69, #94) —
+// replaces the old tab strip. The Network section EXISTS ONLY when
+// network.control is on, so the list is built per frame from the
+// controller — and everything downstream addresses sections by the
+// logical constant, never by a list position. Back on the root list
+// leaves Settings; Back on a section page returns to the root list;
+// Back while a popup is open is swallowed (the #67 popup modality).
 
-// Tab identity is the logical constant below, never a cell index: when
-// the Network tab appears it shifts every label behind Destinations one
-// place (issue #69).
+// Section identity is the logical constant below, never a row index:
+// when the Network section appears it shifts every row behind
+// Destinations one place (issue #69).
 const (
 	tabDevice = iota
 	tabCapture
@@ -42,6 +44,10 @@ const (
 	tabProfiles
 	tabLog
 )
+
+// pageSettingsRoot is settingsState.page while the root item list
+// shows; any other value is the logical id of the open section (#94).
+const pageSettingsRoot = -1
 
 // tabSpec binds one logical tab to its strip label.
 type tabSpec struct {
@@ -63,7 +69,7 @@ var allTabs = []tabSpec{
 }
 
 // tabStrip answers the visible cells for this controller: seven with
-// network.control on, six with it off — the tab exists only when the
+// network.control on, six with it off — the section exists only when the
 // controller can act on it.
 func (a *App) tabStrip() []tabSpec {
 	if a.ctrl.Enabled() {
@@ -117,33 +123,59 @@ type settingsState struct {
 	// content height. scrollTag is the wheel hit-area's event tag.
 	scrollY          int
 	contentH         int
-	lastTab          int
+	lastPage         int
 	lastOptsFor      string
 	scrollTag        *scrollArea
 	pageUp, pageDown widget.Clickable
 	railActive       bool // arrows laid out this frame (test seam)
 	vpH              int  // viewport height, for the rail's page step
 
-	// Tab bar: one row of fixed-width cells (design standards:
-	// chipGrid, the same control everywhere) — six cells, or seven
-	// when the Network tab is on (issue #69).
-	tab  int
-	tabs chipBar
+	// Navigation (issue #94): the root item list (pageSettingsRoot) or
+	// one open section. Root rows address tap targets by the LOGICAL
+	// section id, so a strip that grows (Network, #69) never shifts a
+	// tap onto the wrong row.
+	page     int
+	rootRows map[int]*widget.Clickable
+	// rootOrder is the test seam of the frame that laid out the root
+	// list: the logical ids of its rows, in visual order. It lets nav
+	// tests prove a growing list (#69) never shifts a position onto
+	// the wrong section, without pixels.
+	rootOrder []int
 
 	device   deviceTabState
 	capture  settingsCaptureState
 	kbd      keyboardState // the on-screen keyboard popup (issue #59)
 	pipeline pipelineTabState
 	dests    settingsDestState
-	network  settingsNetworkState // the Network tab (issue #69)
+	network  settingsNetworkState // the Network section (issue #69)
 	profiles settingsProfileState
 	log      settingsLogState
 }
 
-// settingsLogState: the Log tab (issue #66). The verbosity floor is
+// rootRow is the tap target of the root list's row for one logical
+// section, created on first use.
+func (s *settingsState) rootRow(id int) *widget.Clickable {
+	if s.rootRows == nil {
+		s.rootRows = map[int]*widget.Clickable{}
+	}
+	c := s.rootRows[id]
+	if c == nil {
+		c = &widget.Clickable{}
+		s.rootRows[id] = c
+	}
+	return c
+}
+
+// popupOpen reports whether a popup owns the screen (the #67 modality):
+// while one is open, Settings-level Back is swallowed.
+func (s *settingsState) popupOpen() bool {
+	return s.capture.dd.open || s.kbd.open || s.pipeline.dd.open || s.log.dd.open
+}
+
+// settingsLogState: the Log section (issue #66). The verbosity floor is
 // local (Normal hides debug lines; Debug shows every ring line); the
 // ring itself lives in the controller, fed only at the sink. The view
-// ONLY reads — a rendered line is not an event, so the tab cannot feed
+// ONLY reads — a rendered line is not an event, so the section cannot feed
 // its own ring (the amplification loop the owner called out).
 type settingsLogState struct {
 	dd     dropdownState
@@ -155,7 +187,7 @@ type settingsLogState struct {
 	older  widget.Clickable
 }
 
-// settingsCaptureState drives the Capture tab (issue #68): the profile
+// settingsCaptureState drives the Capture section (issue #68): the profile
 // being configured and ONE popup dropdown at a time (owner layout:
 // scrolling list, rail arrows, ✕ above ✓). Options come from the
 // controller's device-capability cache — the UI never touches the
@@ -177,7 +209,7 @@ type settingsCaptureState struct {
 // presses, so taps belong to the buttons alone.
 type scrollArea struct{}
 
-// --- tab state -------------------------------------------------------------
+// --- section state -------------------------------------------------------------
 
 // deviceTabState: connected scanner + status up top, the device list to
 // tap-select, three honest maintenance buttons at the bottom. Async
@@ -250,7 +282,7 @@ type pipelineTabState struct {
 // settingsProfileState: the scrollable list (tap = select), the
 // buttons (New/Rename/Delete/Apply/Update), the delete confirmation,
 // and one result sentence. The size/mode/resolution editor lives on
-// the Capture tab; the note shows on both. All keys are profile IDs
+// the Capture section; the note shows on both. All keys are profile IDs
 // (issue #58: names are display-only).
 type settingsProfileState struct {
 	selected   string
@@ -317,46 +349,48 @@ type queueRowClicks struct {
 
 // --- screen ------------------------------------------------------------------
 
-// layoutSettings renders the Settings screen: header, tab bar, and one
-// scrolling column carrying the active tab's cards.
+// layoutSettings renders the Settings screen (issue #94): header over
+// the root item list, or over one open section page. Popups draw over both.
 func (a *App) layoutSettings(th *material.Theme, st *panelState, gtx layout.Context, snap app.Snapshot) {
 	sst := &st.settings
 	sst.dests.init()
 	before := a.settingsSig(st)
+	// The Network section can vanish (control switched off between
+	// visits): an open section the list no longer offers falls back to
+	// the root list, never to a surprise section.
+	if sst.page > pageSettingsRoot && !inTabStrip(a.tabStrip(), sst.page) {
+		sst.page = pageSettingsRoot
+	}
+	title := "Settings"
+	if sst.page > pageSettingsRoot {
+		title = tabLabel(sst.page)
+	}
 	layout.UniformInset(pad).Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 		flex := layout.Flex{Axis: layout.Vertical, Spacing: layout.SpaceEvenly}
 		flex.Layout(gtx,
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				row := layout.Flex{Axis: layout.Horizontal, Spacing: layout.SpaceBetween}
 				d := row.Layout(gtx,
-					layout.Rigid(txt(th, sizeTitleSp, T.text, "Settings").Layout),
+					layout.Rigid(txt(th, sizeTitleSp, T.text, title).Layout),
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 						d, clicked := tapButton(th, gtx, &sst.back, "Back", T.surface, T.text, sizeBodySp)
 						if clicked {
-							a.ctrl.CloseSettings()
+							// Three-level Back (issue #94): a popup
+							// owns the screen and swallows it; a
+							// section page returns to the root list;
+							// the root list leaves Settings.
+							switch {
+							case sst.popupOpen():
+							case sst.page > pageSettingsRoot:
+								sst.page = pageSettingsRoot
+								a.invalidate()
+							default:
+								a.ctrl.CloseSettings()
+							}
 						}
 						return d
 					}),
 				)
-				return d
-			}),
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				// The strip, not a static list: the Network tab
-				// appears and shifts every cell behind Destinations
-				// (issue #69). A tap therefore maps strip index →
-				// logical tab, never index == tab.
-				strip := a.tabStrip()
-				if !inTabStrip(strip, sst.tab) {
-					sst.tab = tabDevice // a tab the strip never shows lands back on Device
-				}
-				labels := make([]string, len(strip))
-				for i, t := range strip {
-					labels[i] = t.label
-				}
-				d, i := sst.tabs.layout(th, gtx, labels, tabLabel(sst.tab))
-				if i >= 0 {
-					sst.tab = strip[i].id
-				}
 				return d
 			}),
 			layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
@@ -365,14 +399,14 @@ func (a *App) layoutSettings(th *material.Theme, st *panelState, gtx layout.Cont
 		)
 		return layout.Dimensions{Size: gtx.Constraints.Min}
 	})
-	// Capture popups draw OVER the tab content (owner: the dropdown is a
+	// Popups draw OVER the section content (owner: the dropdown is a
 	// popup on the main display). Painted BEFORE the signature diff so a
 	// tap inside the popup — toggle, ✕, ✓ — wakes the next frame too.
 	if sst.capture.dd.open {
 		a.layoutDropdown(th, gtx, &sst.capture.dd)
 	}
 	if sst.kbd.open {
-		a.layoutKeyboard(th, gtx, &sst.kbd) // typing over the tabs (#59)
+		a.layoutKeyboard(th, gtx, &sst.kbd) // typing over the sections (#59)
 	}
 	if sst.pipeline.dd.open {
 		a.layoutDropdown(th, gtx, &sst.pipeline.dd) // pipeline knobs (#60)
@@ -380,7 +414,7 @@ func (a *App) layoutSettings(th *material.Theme, st *panelState, gtx layout.Cont
 	if sst.log.dd.open {
 		a.layoutDropdown(th, gtx, &sst.log.dd) // verbosity picker (#66)
 	}
-	// Local state is not controller state: switching tabs, selecting a
+	// Local state is not controller state: switching pages, selecting a
 	// row, or opening a confirmation changes nothing the controller knows
 	// about, so notify() never fires and the frame that CONSUMED the tap
 	// has already committed to painting the old colors. Without this
@@ -432,13 +466,13 @@ func (a *App) settingsSig(st *panelState) string {
 	p := &s.profiles
 	c := &s.capture
 	return fmt.Sprintf("%d|%s|%s|%s|%v|%v|%v|%v|%v|%s|%s|%s|%d|%d|%d|%d|%s|%v|%s|%v|%s|%v|%d|%s|%s|%s|%v",
-		s.tab,
+		s.page,
 		s.pipeline.optsFor,
 		p.selected, p.note, p.confirming, p.noteBad,
 		s.device.isBusy("retry"), s.device.isBusy("rescan"), s.device.isBusy("restart"),
 		devLine,
 		strings.Join(lines, "\x01"), strings.Join(busy, "\x01"),
-		len(p.rows), len(s.tabs.clicks),
+		len(p.rows), len(s.rootRows),
 		c.kind, b2i(c.dd.open), strings.Join(c.dd.pending, "\x02"),
 		s.kbd.open, s.kbd.value, s.kbd.shift,
 		s.log.floor, b2i(s.log.dd.open), s.log.page,
@@ -446,9 +480,14 @@ func (a *App) settingsSig(st *panelState) string {
 		netSelected, netPending)
 }
 
-// tabCards builds the active tab's cards as closures over this frame.
-func (a *App) tabCards(th *material.Theme, st *panelState) []layout.Widget {
-	switch st.settings.tab {
+// settingsPageCards builds the visible page's cards as closures over this
+// frame: the root item list, or one section's cards (issue #94).
+func (a *App) settingsPageCards(th *material.Theme, st *panelState) []layout.Widget {
+	switch st.settings.page {
+	case pageSettingsRoot:
+		return []layout.Widget{func(gtx layout.Context) layout.Dimensions {
+			return a.settingsRootList(th, st, gtx)
+		}}
 	case tabDevice:
 		return []layout.Widget{
 			func(gtx layout.Context) layout.Dimensions { return a.deviceStatusCard(th, gtx) },
@@ -490,6 +529,44 @@ func (a *App) tabCards(th *material.Theme, st *panelState) []layout.Widget {
 	}
 }
 
+// settingsRootList renders the Settings root item list (issue #94):
+// one tapRow cell per visible section, in list order, each a ≥64dp
+// touch target separated by chipPad (design standards: stacked rows
+// read as separate targets). The Network row appears only when the
+// controller offers the section (#69), and rows address tap targets
+// by the LOGICAL id, so a growing list never shifts a tap sideways.
+func (a *App) settingsRootList(th *material.Theme, st *panelState, gtx layout.Context) layout.Dimensions {
+	sst := &st.settings
+	strip := a.tabStrip()
+	sst.rootOrder = sst.rootOrder[:0]
+	list := layout.Flex{Axis: layout.Vertical, Spacing: layout.SpaceEvenly}
+	children := make([]layout.FlexChild, 0, len(strip))
+	for _, t := range strip {
+		t := t
+		sst.rootOrder = append(sst.rootOrder, t.id)
+		children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			dims, clicked := navRow(gtx, sst.rootRow(t.id), func(gtx layout.Context) layout.Dimensions {
+				// The #93 row grammar: layout.Center clears the
+				// vertical minimum a material label would clamp to
+				// and pin its ink to the top of, so the label rides
+				// the cell's centerline. Re-pinning Min.X keeps the
+				// row flush left instead of centered sideways.
+				return layout.Center.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+					gtx.Constraints.Min.X = gtx.Constraints.Max.X
+					row := layout.Flex{Axis: layout.Horizontal, Spacing: layout.SpaceBetween}
+					return row.Layout(gtx, layout.Rigid(txt(th, sizeBodySp, T.text, t.label).Layout))
+				})
+			})
+			if clicked {
+				sst.page = t.id
+				a.invalidate() // local state: wake the panel
+			}
+			return dims
+		}))
+	}
+	return list.Layout(gtx, children...)
+}
+
 func (a *App) settingsScroll(th *material.Theme, st *panelState, gtx layout.Context) layout.Dimensions {
 	sst := &st.settings
 	if sst.scrollTag == nil {
@@ -500,9 +577,9 @@ func (a *App) settingsScroll(th *material.Theme, st *panelState, gtx layout.Cont
 		return layout.Dimensions{}
 	}
 	sst.vpH = vpH
-	// A new tab or sub-menu starts at the top of its own content.
-	if sst.tab != sst.lastTab || sst.pipeline.optsFor != sst.lastOptsFor {
-		sst.lastTab, sst.lastOptsFor = sst.tab, sst.pipeline.optsFor
+	// A new page or sub-menu starts at the top of its own content.
+	if sst.page != sst.lastPage || sst.pipeline.optsFor != sst.lastOptsFor {
+		sst.lastPage, sst.lastOptsFor = sst.page, sst.pipeline.optsFor
 		sst.scrollY = 0
 	}
 	// Wheel / trackpad only. Scroll events arrive WITH the gesture (a
@@ -528,7 +605,7 @@ func (a *App) settingsScroll(th *material.Theme, st *panelState, gtx layout.Cont
 	sst.scrollY = clampScroll(sst.scrollY, sst.contentH, vpH)
 	overflows := sst.contentH-vpH > 0
 	sst.railActive = overflows
-	cards := a.tabCards(th, st)
+	cards := a.settingsPageCards(th, st)
 
 	contentH := 0
 	stack := layout.Stack{Alignment: layout.N}
@@ -573,7 +650,7 @@ func (a *App) settingsScroll(th *material.Theme, st *panelState, gtx layout.Cont
 		}),
 	}
 	// clip the stack to the viewport: tall content must not paint over
-	// the tab bar, and hit areas outside the viewport must not exist.
+	// the header, and hit areas outside the viewport must not exist.
 	area := clip.Rect{Max: image.Pt(vpW, vpH)}.Push(gtx.Ops)
 	stack.Layout(gtx, children...)
 	area.Pop()
@@ -600,7 +677,7 @@ func clampScroll(off, contentH, vpH int) int {
 	return off
 }
 
-// --- device tab ----------------------------------------------------------------
+// --- device section ----------------------------------------------------------------
 
 // scrollRail is the fixed-width page-button column: ▲ pins the top,
 // ▼ pins the bottom, content lives in its own column beside it
@@ -661,7 +738,7 @@ func (a *App) deviceStatusCard(th *material.Theme, gtx layout.Context) layout.Di
 }
 
 func (a *App) deviceListCard(th *material.Theme, st *panelState, gtx layout.Context) layout.Dimensions {
-	// Everything here reads the controller's in-memory cache: the tab
+	// Everything here reads the controller's in-memory cache: the page
 	// cannot stall the panel on scanimage the way the old synchronous
 	// DeviceOptions did (owner report: Device tab sluggish). While a
 	// probe runs the list is empty and a spinner explains it.
@@ -809,7 +886,7 @@ func (a *App) deviceButton(th *material.Theme, d *deviceTabState, key string, b 
 	})
 }
 
-// --- pipeline tab -----------------------------------------------------------------
+// --- pipeline section -----------------------------------------------------------------
 
 func (a *App) pipelineStagesCard(th *material.Theme, st *panelState, gtx layout.Context) layout.Dimensions {
 	pst := &st.settings.pipeline
@@ -874,9 +951,9 @@ func (a *App) stageRow(th *material.Theme, toggle, opts *widget.Clickable, name 
 }
 
 // pipelineOptionsCard: the stage's sub-menu. Back returns to the
-// Pipeline tab, never exits Settings (issue #58).
+// Pipeline section, never exits Settings (issues #58, #94).
 // knobRow is a label + value button opening a knob dropdown (the same
-// row grammar as the Capture tab).
+// row grammar as the Capture section).
 func knobRow(th *material.Theme, gtx layout.Context, b *widget.Clickable, label, value string, open func()) layout.FlexChild {
 	return layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 		row := layout.Flex{Axis: layout.Horizontal, Spacing: layout.SpaceBetween}
@@ -1010,7 +1087,7 @@ func labelForOCR(mode string) string {
 	}
 }
 
-// --- destinations tab ----------------------------------------------------------------
+// --- destinations section ----------------------------------------------------------------
 
 func (a *App) destinationsCard(th *material.Theme, st *panelState, gtx layout.Context) layout.Dimensions {
 	sst := &st.settings.dests
@@ -1113,7 +1190,7 @@ func (a *App) runDestTest(sst *settingsDestState, name string) {
 	a.invalidate()
 }
 
-// --- profiles tab ----------------------------------------------------------------------
+// --- profiles section ----------------------------------------------------------------------
 
 func (a *App) profilesListCard(th *material.Theme, st *panelState, gtx layout.Context) layout.Dimensions {
 	pst := &st.settings.profiles
@@ -1321,12 +1398,12 @@ func b2i(b bool) int {
 	return 0
 }
 
-// --- Capture tab (issue #68) -------------------------------------------
+// --- Capture section (issue #68) -------------------------------------------
 //
 // The old "Settings of PROFILE_NAME" chip grid moved here and became
 // dropdowns. The owner framing: this is the device-configuration pane.
 // Its options come from the device's stored capabilities — the same
-// object the Device tab reads — so a device that cannot feed A4 does
+// object the Device section reads — so a device that cannot feed A4 does
 // not offer A4. Where capabilities are unknown the config short lists
 // stand, and the card says so. Selection semantics belong to the
 // dropdown component (pending until ✓; ✕ keeps the previous choice).
@@ -1348,7 +1425,7 @@ func (a *App) captureDetail(st *panelState) (app.ProfileDetail, bool) {
 	return cur, fromYAML
 }
 
-// captureProfileCard picks WHICH profile the Capture tab configures —
+// captureProfileCard picks WHICH profile the Capture section configures —
 // the same selection the Profiles list uses (one source of truth).
 func (a *App) captureProfileCard(th *material.Theme, st *panelState, gtx layout.Context) layout.Dimensions {
 	pst := &st.settings.profiles
@@ -1542,7 +1619,7 @@ func capabilityNote(ch app.CaptureChoices) string {
 	return "From the scanner except " + strings.Join(fromCfg, ", ") + " (unknown)."
 }
 
-// captureHint replaces editorHint: Update lives on the Profiles tab now.
+// captureHint replaces editorHint: Update lives on the Profiles section now.
 func captureHint(fromYAML bool) string {
 	if fromYAML {
 		return "From config. Update it on the Profiles tab to keep these changes."

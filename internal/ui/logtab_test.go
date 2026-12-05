@@ -10,7 +10,7 @@ import (
 func openLogTab(t *testing.T, h *harness) *settingsLogState {
 	t.Helper()
 	openSettings(t, h)
-	h.st.settings.tab = tabLog
+	h.st.settings.page = tabLog
 	h.render()
 	h.render()
 	return &h.st.settings.log
