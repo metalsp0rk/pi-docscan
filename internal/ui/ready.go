@@ -19,6 +19,15 @@ const (
 	// separate, never as one connected bar (design standards).
 	chipPad unit.Dp = 2
 
+	// rowInnerPad is the shared inner inset of every tapRow surface.
+	rowInnerPad unit.Dp = 12
+
+	// statusInsetDp is how far a row's right-hand status note sits from
+	// the right edge of the ROW CELL (issue #93) — measured from the
+	// row edge, so it includes rowInnerPad; the row face insets the
+	// note by the difference. tapRow's other users keep rowInnerPad.
+	statusInsetDp unit.Dp = 20
+
 	// sizePerRow bounds chip grids (Settings editors): cells are
 	// grid-wide even on a short row, so one last chip never stretches
 	// across the panel. (Ready's page-size grid became the Profile
