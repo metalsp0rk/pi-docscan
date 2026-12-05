@@ -78,6 +78,48 @@ done
 say "installing $(echo "$PINS" | wc -l) pinned packages into the rootfs"
 INITDB=""
 [ "$SKIP_APK" = 1 ] || INITDB="--initdb"
+
+# --- driver profiles (issue #98): consume the RENDERED stage, never a profile.
+# build.sh rendered the enabled set (internal/driverprofiles) into
+# /out/stage/driver: pins to add, host config files, sidecar parts, and
+# the per-profile .info oracles the L1 harness asserts against this
+# image. Absent or empty staging = no device support in this build,
+# which is the honest default. NO device-specific conditional lives
+# here, ever: this block is the whole pipeline.
+DRIVER=/out/stage/driver
+DRIVER_SIDECARS=0
+if [ -d "$DRIVER" ]; then
+	if [ -s "$DRIVER/pins.txt" ]; then
+		say "driver pins: +$(wc -l <"$DRIVER/pins.txt") from enabled profiles"
+		PINS="$PINS
+$(cat "$DRIVER/pins.txt")"
+	fi
+	if [ -d "$DRIVER/files" ]; then
+		say "driver config: installing rendered host files"
+		# cp -r, NOT cp -a: the stage carries the build user's uid;
+		# image files belong to root.
+		cp -r "$DRIVER/files/." "$ROOT/"
+	fi
+	mkdir -p "$ROOT/etc/docscan/driver-profiles"
+	# FLAT: the .info files sit directly in driver-profiles/ (the L1
+	# oracle contract; the service reads sidecar-slugs.txt beside them).
+	for info in "$DRIVER"/profiles/*.info; do
+		[ -e "$info" ] || continue
+		cp "$info" "$ROOT/etc/docscan/driver-profiles/"
+	done
+	[ -f "$DRIVER/sidecar-slugs.txt" ] && cp "$DRIVER/sidecar-slugs.txt" "$ROOT/etc/docscan/driver-profiles/"
+	if [ -s "$DRIVER/sidecar-slugs.txt" ]; then
+		DRIVER_SIDECARS=$(wc -l <"$DRIVER/sidecar-slugs.txt")
+		say "driver sidecars: $DRIVER_SIDECARS profile(s) staged"
+		# Rootfs bytes ride the SYSTEM partition (/opt/docscan); the
+		# service assembles chroots on the data partition at boot.
+		mkdir -p "$ROOT/opt/docscan/sidecar/overlays" "$ROOT/var/lib/docscan/sidecar"
+		chmod 0750 "$ROOT/var/lib/docscan/sidecar"
+		cp "$DRIVER/sidecar"/sidecar-rootfs-*.tar.gz "$ROOT/opt/docscan/sidecar/" 2>/dev/null \
+			|| die "sidecar profile enabled but no template rootfs staged (run image/driver-profiles/_sidecar/build.sh)"
+		cp "$DRIVER/sidecar/overlays/." "$ROOT/opt/docscan/sidecar/overlays/"
+	fi
+fi
 # shellcheck disable=SC2086
 apk --root "$ROOT" $INITDB add $PINS
 say "apk complete"
@@ -97,6 +139,13 @@ rm -rf "$ROOT"/dev/* "$ROOT"/proc/* "$ROOT"/sys/* 2>/dev/null || true
 [ -e "$ROOT/dev/console" ] || { mknod -m 600 "$ROOT/dev/console" c 5 1 || true; }
 
 say "provisioning (profile: $PROFILE)"
+# The sidecar service ships with the SHARED TEMPLATE, staged only when
+# the render enabled a sidecar profile (issue #98). The template parts
+# are generic plumbing; profiles contribute overlays, never services.
+if [ "$DRIVER_SIDECARS" -gt 0 ]; then
+	cp "$REPO"/image/driver-profiles/_sidecar/service/docscan-sidecar \
+		"$REPO"/image/driver-profiles/_sidecar/service/docscan-sidecar.confd "$STAGE/init/openrc/"
+fi
 # DOCSCAN_DEV_PASSWORD rides the environment only (spec: build log,
 # never a file). `env -i` would strip PATH; pass what we need.
 chroot "$ROOT" /usr/bin/env \
@@ -213,6 +262,12 @@ partitions:   p1 FAT32 ${BOOT_MIB} MiB @1MiB (DOCSCANBOOT) | p2 ext4 ${ROOT_MIB}
 img size:     $(du -h "$IMG_PATH" | cut -f1)   budget: <= 1.5 GB expanded
 built_utc:    $(date -u +%Y-%m-%dT%H:%M:%SZ)
 EOF
+# Driver profiles (issue #98): the rendered manifest block joins the
+# build manifest verbatim — the profiles shipped are DATA the render
+# declared, provable against the image by L1.
+if [ -f "$DRIVER/manifest.txt" ]; then
+	sed 's/^/              /' "$DRIVER/manifest.txt" >>"$OUT/MANIFEST.txt"
+fi
 # Hand the outputs back to the invoking user (the container is root).
 if [ -n "${OUT_UID:-}" ]; then
 	chown -R "$OUT_UID:${OUT_GID:-$OUT_UID}" "$OUT"

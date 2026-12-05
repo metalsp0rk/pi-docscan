@@ -134,10 +134,28 @@ against the v3.22 repos 2026-12-04) carry their reasons in the file —
 `networkmanager` by itself installs neither `nmcli` nor the Wi-Fi plugin.
 Add-ons: `packages-dev.txt` (dev),
 `packages-shares.txt` (`WITH_SHARES=1`), `packages-driver.txt`
-(**empty on purpose** — the #78 driver decision fills it, see spec
-§ Appliance image → Scanner drivers on arm64). The APK signing key
-the aarch64 indexes need (2025 `616ae350`) is vendored under
+(**empty on purpose** — device pins now flow from driver profiles
+below; this file stays as the manual emergency lever). The APK signing
+key the aarch64 indexes need (2025 `616ae350`) is vendored under
 `keys/`; the builder also copies the container's own keys.
+
+## Driver profiles (`image/driver-profiles/`)
+
+Device support is data (#98, spec § Appliance image → Driver
+profiles). `image/driver-profiles/enabled.txt` names the profiles the
+release ships — **empty today**, and that is the honest build. Each
+enabled profile is validated and rendered by
+`go run ./cmd/driverprofiles` (`internal/driverprofiles`, schema in
+`image/driver-profiles/schema.md`) into `stage/driver/`: pins, host
+config files, sidecar overlays and per-profile `.info` oracles.
+`mkimage.sh`, `provision.sh` and the harness consume only that
+render; nothing in the pipeline names a device.
+`DOCSCAN_DRIVER_PROFILES=slug,slug` overrides the enabled set for dev
+builds and harness probes (that is how the synthetic
+`driverless-stub` exercises the whole path without hardware).
+Sidecar profiles pin the shared template rootfs
+(`image/driver-profiles/_sidecar/build.sh`) by digest; the image
+build refuses a mismatch.
 
 ## What is proven here, and what is proven where
 
@@ -165,7 +183,14 @@ the static layer asserts `/usr/bin/nmcli`, `/usr/sbin/wpa_supplicant`,
 NM's versioned Wi-Fi plugin path and `/etc/sudoers.d/docscan`
 (`0440`, `0:0`) through `debugfs`; the live layer re-reads the same files
 on the mounted rootfs and greps the sudoers rule for `nmcli`, so a rule
-that ships without the contract fails here.
+that ships without the contract fails here. The live layer then
+proves the **driver-profile render against the image** (#98): the
+exact render the builder consumed (`build.sh` persists it as
+`dist/image/driver-oracle`), staged as the oracle, and every profile
+must appear in the image with identical `.info` bytes, its pins in
+apk world, its files on disk, and sidecar overlays plus
+digest-named rootfs byte-true. An empty render must produce an empty
+image — no profiles, no sidecar service.
 
 `--tier L2`: a **real kernel boot** of the image's rootfs — qemu
 `-M virt` + EDK2 (OVMF pflash) + GRUB + virtio-blk. That chain is

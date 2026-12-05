@@ -112,6 +112,80 @@ done
 grep -q nmcli "$R/etc/sudoers.d/docscan" 2>/dev/null \
 	&& ok "sudoers rule names nmcli" || bad "sudoers rule does not mention nmcli"
 
+# 7. Driver profiles (issue #98): the image must carry EXACTLY what
+#    the render staged — /work/driver is the copy the builder consumed
+#    (qemu-test.sh stages it; absent = the honest empty build). The
+#    .info files are the oracle: identical bytes in the image, every
+#    contributed pin in world, every contributed file on disk, every
+#    sidecar overlay present and its pinned rootfs byte-true by name.
+echo
+echo "== L1 driver-profile layer (render <-> image)"
+DRV_O=/work/driver
+DRV_I="$R/etc/docscan/driver-profiles"
+slugs_o=""
+slugs_i=""
+# if/fi, not `[ -d ] &&`: under set -eu a false test inside a command
+# substitution ABORTS the whole tier.
+if [ -d "$DRV_O/profiles" ]; then
+	slugs_o=$(find "$DRV_O/profiles" -maxdepth 1 -name '*.info' | sed 's|.*/||; s/\.info$//' | sort)
+fi
+if [ -d "$DRV_I" ]; then
+	slugs_i=$(find "$DRV_I" -maxdepth 1 -name '*.info' | sed 's|.*/||; s/\.info$//' | sort)
+fi
+if [ "$slugs_o" = "$slugs_i" ]; then
+	ok "profile roster matches the render (${slugs_o:-none})"
+else
+	bad "roster: render=[$slugs_o] image=[$slugs_i]"
+fi
+world_pkgs=$(sed 's/=.*//' "$R/etc/apk/world" | sort)
+for s in $slugs_o; do
+	cmp -s "$DRV_O/profiles/$s.info" "$DRV_I/$s.info" &&
+		ok "profile $s: .info bytes identical in the image" ||
+		bad "profile $s: image .info differs from the render"
+	while IFS= read -r kv; do
+		case "$kv" in
+		pin=*)
+			pkg=${kv#pin=}; pkg=${pkg%%=*}
+			printf '%s\n' "$world_pkgs" | grep -qx "$pkg" &&
+				ok "profile $s: pin $pkg in apk world" ||
+				bad "profile $s: pin $pkg NOT in apk world"
+			;;
+		file=*)
+			f=${kv#file=}
+			[ -e "$R$f" ] && ok "profile $s: $f installed" ||
+				bad "profile $s: $f missing from the image"
+			;;
+		esac
+	done <"$DRV_O/profiles/$s.info"
+	if grep -q '^sidecar=' "$DRV_O/profiles/$s.info"; then
+		[ -f "$R/opt/docscan/sidecar/overlays/$s.tar" ] &&
+			ok "profile $s: sidecar overlay staged" ||
+			bad "profile $s: sidecar overlay missing"
+		sha=$(sed -n 's/^sidecar=//p' "$DRV_O/profiles/$s.info")
+		rf="$R/opt/docscan/sidecar/sidecar-rootfs-$sha.tar.gz"
+		if [ -f "$rf" ]; then
+			have=$(sha256sum "$rf" | cut -d' ' -f1)
+			[ "$have" = "$sha" ] &&
+				ok "profile $s: pinned rootfs present and byte-true" ||
+				bad "profile $s: rootfs named $sha hashes to $have"
+		else
+			bad "profile $s: pinned rootfs sidecar-rootfs-$sha.tar.gz not staged"
+		fi
+		grep -qx "$s" "$DRV_I/sidecar-slugs.txt" 2>/dev/null &&
+			ok "profile $s: listed in sidecar-slugs.txt" ||
+			bad "profile $s: absent from sidecar-slugs.txt"
+	fi
+done
+if [ -z "$slugs_o" ]; then
+	# Empty render must mean empty image: no profiles, no sidecar plumbing.
+	n=$( [ -d "$DRV_I" ] && find "$DRV_I" -maxdepth 1 -name '*.info' | wc -l || echo 0 )
+	[ "$n" = 0 ] && ok "empty render: image carries no driver profiles" ||
+		bad "empty render but image carries $n profile(s)"
+	[ -e "$R/etc/init.d/docscan-sidecar" ] &&
+		bad "sidecar service present although no sidecar was rendered" ||
+		ok "empty render: no sidecar service in the image"
+fi
+
 echo
 [ "$fail" = 0 ] && echo "L1: PASS (static + live; boot proof is L2/L3)" || echo "L1: FAIL"
 exit "$fail"

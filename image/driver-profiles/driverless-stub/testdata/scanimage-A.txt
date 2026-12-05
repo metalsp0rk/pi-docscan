@@ -1,0 +1,8 @@
+  Device: 'escl:http://192.168.1.50:6363/eSCL' is an ADF scanner
+  ADF Duplex: 'yes'
+  Dual Scan: 'no'
+  Source: 'ADF' 'ADF Duplex' 'Flatbed' 'Default'
+  Resolution: '100' '150' '200' '300' '600'
+  Mode: 'Color' 'Gray' 'Lineart'
+  Page Size: 'A4' 'Letter' 'Legal'
+  Geometry: low 0.000x0.000mm high 210.000x297.000mm

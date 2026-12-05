@@ -215,4 +215,25 @@ if ! grep -q 'DOCSCANBOOT' /etc/fstab 2>/dev/null; then
 		'LABEL=DOCSCANBOOT  /boot  vfat  noauto,nofail  0  0' >>/etc/fstab
 fi
 
+# --- driver sidecar service (issue #98) ---------------------------------------
+# Installed and enabled ONLY when the RENDERED driver staging carries
+# sidecar profiles — provision.sh never reads a profile and never names
+# a device; the render is the whole decision. The service assembles
+# chroots from /opt/docscan/sidecar at boot (see _sidecar/README.md).
+if [ -s "$STAGE/driver/sidecar-slugs.txt" ]; then
+	[ -f "$STAGE/init/openrc/docscan-sidecar" ] ||
+		die "sidecar profiles enabled but the template service is not staged"
+	install -m 0755 "$STAGE/init/openrc/docscan-sidecar" /etc/init.d/docscan-sidecar
+	[ -f "$STAGE/init/openrc/docscan-sidecar.confd" ] &&
+		install -m 0644 "$STAGE/init/openrc/docscan-sidecar.confd" /etc/conf.d/docscan-sidecar
+	rc-update add docscan-sidecar default 2>/dev/null || true
+	# The sidecar executes amd64 bytes through binfmt user-mode
+	# emulation; qemu-binfmt (qemu-openrc on Alpine 3.22) registers
+	# the handler, procfs publishes binfmt_misc. Enabled here, with
+	# the service — and only when a sidecar profile is enabled.
+	rc-update add procfs boot 2>/dev/null || true
+	rc-update add qemu-binfmt boot 2>/dev/null || true
+	say "driver sidecar service enabled for: $(tr '\n' ' ' <"$STAGE/driver/sidecar-slugs.txt")"
+fi
+
 say "done."
