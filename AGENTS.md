@@ -77,18 +77,26 @@ open issue with the `documentation` label.
 
 ## Current status
 
-All five milestones (M0–M4) are closed — v1 is feature-complete. Shipped:
-config load/validation/startup checks; scanner discovery and capture; OCR
-(including the per-page fallback merged in-process with pdfcpu, #39);
-deskew/sharpen/PDF assembly; jobs and spool (SQLite state, retry backoff,
-history); paperless-ngx API v10 with task-id idempotency, path destinations
-with atomic writes and the mountpoint guard (#32), and pure-Go SFTP with
-pinned host keys — all on the shared template and queue-vs-terminal
-contract; the 800×480 Gio panel; systemd/OpenRC units with the optional
-share-mount helper (#16); the glibc+musl × amd64/arm64 build matrix with
-tarball packaging and CI release jobs (#17); the per-package coverage gate
-in CI (#18); and `--once` as the headless integration hook (#19).
-Remaining for v1: the manual appliance checklist against real hardware
-(cage/seatd/real scanimage/real paperless — spec § Tests, last row), and
-the two quality finds #46 (Geometry high-pair parse) and #47 (sanitizeLog
-mid-rune truncation).
+Milestones M0–M5 are closed: the v1 app is feature-complete — config
+load/validation/startup checks; scanner discovery and capture; OCR
+(with the per-page fallback merged in-process with pdfcpu, #39);
+deskew/sharpen/PDF assembly; jobs and spool (SQLite state, retry
+backoff, history); paperless-ngx API v10, path destinations, and
+pure-Go SFTP on the shared template/queue contract; the 800×480 Gio
+panel with the hierarchical settings root list and three-level Back
+(#94; `navRow` sizing rule in `docs/design-standards.md`);
+SHA256-pinned panel font with byte-check guards (#88); systemd/OpenRC
+units (#16); the glibc+musl × amd64/arm64 build matrix with tarball
+packaging and CI releases (#17); the coverage gate (#18); `--once`
+(#19).
+
+M6 (Settings tabs) has one open issue (#65, touch drag-scroll).
+M7 (Appliance image) shipped the Alpine aarch64 image builder with
+pinned packages + secrets grep (#79) and the QEMU proof ladder
+L1–L3 (#80); its open work is hardware-gated: #78 (ADS-1200 SANE
+driver proof), #81 (SD-card runbook + hardware test), #49 (manual
+appliance checklist), plus the driver-profile framework #98 whose
+headless half (schema, render, sidecar template, L1 oracle) shipped
+via #106 — the `ads1200` profile itself rides on #78. Everything
+else open (panel toggles, updates, idle-blank, preview/progress) is
+in issues; nothing is tracked here.
