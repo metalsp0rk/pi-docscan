@@ -248,18 +248,38 @@ func (a *App) ddButton(th *material.Theme, b *widget.Clickable, label string, bg
 
 func dropdownRowFace(th *material.Theme, gtx layout.Context, bg, fg color.NRGBA, opt dropdownOption, pending bool) layout.Dimensions {
 	return paintBehind(gtx, bg, gtx.Dp(unit.Dp(10)), func(gtx layout.Context) layout.Dimensions {
-		row := layout.Flex{Axis: layout.Horizontal, Spacing: layout.SpaceBetween}
-		return row.Layout(gtx,
-			layout.Rigid(txt(th, sizeBodySp, fg, opt.Label).Layout),
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				note := opt.Note
-				mark := ""
-				if pending {
-					mark = "✓ "
-				}
-				return txt(th, sizeSmallSp, T.faint, mark+note).Layout(gtx)
-			}),
-		)
+		// Issue #93: rows are ≥64dp and their text used to pin to the
+		// top edge. Material labels clamp their reported size to the
+		// context minimum, so the row's children already "fill" the
+		// cell and no cross-alignment inside them can center ink that
+		// sits at the top of its own full-height box. Center the text
+		// BLOCK in the cell (layout.Center clears the vertical
+		// minimum), then align label and note on a shared BASELINE —
+		// the one centerline for mixed sizes the owner asked for. The
+		// width pin is restored inside Center so SpaceBetween still
+		// pushes the status note to the right edge.
+		return layout.Center.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+			gtx.Constraints.Min.X = gtx.Constraints.Max.X
+			row := layout.Flex{Axis: layout.Horizontal, Spacing: layout.SpaceBetween, Alignment: layout.Baseline}
+			return row.Layout(gtx,
+				layout.Rigid(txt(th, sizeBodySp, fg, opt.Label).Layout),
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					note := opt.Note
+					mark := ""
+					if pending {
+						mark = "✓ "
+					}
+					if note == "" {
+						return layout.Dimensions{}
+					}
+					// token math: the note's right edge lands
+					// statusInsetDp from the row cell's edge; tapRow
+					// already insets rowInnerPad of it.
+					return layout.Inset{Right: statusInsetDp - rowInnerPad}.Layout(gtx,
+						txt(th, sizeSmallSp, T.faint, mark+note).Layout)
+				}),
+			)
+		})
 	})
 }
 

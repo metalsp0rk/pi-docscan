@@ -127,7 +127,7 @@ func tapRow(gtx layout.Context, b *widget.Clickable, content layout.Widget) (lay
 	dims := b.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 		return paintBehind(gtx, T.surface, gtx.Dp(unit.Dp(8)), func(gtx layout.Context) layout.Dimensions {
 			inner := minHeight(gtx, minTouchDp)
-			return layout.UniformInset(unit.Dp(12)).Layout(inner, content)
+			return layout.UniformInset(rowInnerPad).Layout(inner, content)
 		})
 	})
 	return dims, clicked

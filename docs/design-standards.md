@@ -78,6 +78,14 @@ this file changed in the same PR first.
   otherwise a chip row computes a 333k-pixel cell and paints one
   page-wide strip. The Settings geometry test fails on any primary
   run wider than a generous cell.
+- **Rows center their content; mixed sizes share a baseline.** A
+  dropdown/list row is taller than its text (≥64dp cells), so label and
+  status note must center as a block (`layout.Center`, which clears the
+  vertical minimum) and align `Flex{Alignment: Baseline}` — one
+  centerline at 22sp/16sp. The trap: a material label clamps its
+  reported size to the context MINIMUM and draws at its box top, so
+  cross-aligning children inside the full-height box cannot move ink
+  (`#93`; `dropdown_geometry_test.go` is the pixel proof).
 - **Popups share one rail grammar.** Dropdowns, the keyboard, and any
   future popup pin the SAME right rail: ✕ (cancel, previous state
   stands) above ✓ (commit), fixed-width column, content beside it.
