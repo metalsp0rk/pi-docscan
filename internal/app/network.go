@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"sort"
 )
 
 // The Network tab (issue #69): the Wi-Fi radio, the access points the
@@ -97,14 +98,15 @@ var (
 	errNetworkNothingActive = errors.New("app: no network connection is active")
 )
 
-// NetworkAP is one visible access point, in the panel's own shape.
+// NetworkAP is one visible NETWORK in the panel's own shape: one entry
+// per SSID (hidden rows are keyed per BSSID), strongest signal first.
 type NetworkAP struct {
 	SSID      string   // network name; empty means a hidden network
-	BSSID     string   // access point MAC address
-	Signal    int      // link quality 0-100; -1 means unknown
+	BSSID     string   // access point MAC address; the representative of its SSID
+	Signal    int      // link quality 0-100 of that representative; -1 means unknown
 	Security  []string // e.g. "WPA2"; empty means an open network
-	Active    bool     // this row is the connection NM is using
-	InUse     bool     // this row is in use by its device
+	Active    bool     // NM is using some access point of this network
+	InUse     bool     // some access point of this network is in use by its device
 	Saved     bool     // a saved connection carries this SSID as its NAME
 	SavedUUID string   // that connection's UUID; empty means not addressable
 }
@@ -444,15 +446,51 @@ func composeSaved(names []string, uuids map[string]string) map[string]string {
 }
 
 // joinSaved fills the Saved and SavedUUID fields the dependency leaves
-// zero: the join is the controller's. A hidden-SSID row matches nothing,
-// so it is never offered as a network the person could join.
+// zero and merges the access-point flood into one row per network (the
+// nmcli list is per BSSID; every real Wi-Fi picker shows per SSID):
+// keyed by SSID, or by BSSID for the hidden rows a name can never key.
+// The strongest-signal AP represents its network; Active and In-Use are
+// hoisted from ALL BSSIDs of the SSID onto the representative, so the
+// honest "connected" mark survives a merge onto a louder AP. The list
+// is then ordered strongest signal first (stable; -1 unknowns last).
+// A hidden-SSID row matches no saved name, so it is never offered as a
+// network the person could join.
 func joinSaved(saved map[string]string, aps []NetworkAP) []NetworkAP {
 	if len(aps) == 0 {
 		return nil
 	}
-	out := make([]NetworkAP, 0, len(aps))
+	type slot struct {
+		ap     NetworkAP
+		active bool // hoisted: some BSSID of this key was active/in-use
+	}
+	var keys []string
+	groups := map[string]*slot{}
 	for _, ap := range aps {
 		ap.Saved, ap.SavedUUID = false, ""
+		key := ap.SSID
+		if key == "" {
+			key = "\x00" + ap.BSSID // hidden rows key on the MAC alone
+		}
+		g, ok := groups[key]
+		if !ok {
+			g = &slot{ap: ap}
+			groups[key] = g
+			keys = append(keys, key)
+			continue
+		}
+		g.active = g.active || ap.Active || ap.InUse
+		// -1 is "unknown": any known reading represents the network.
+		better := ap.Signal > g.ap.Signal || (ap.Signal >= 0 && g.ap.Signal < 0)
+		if better {
+			g.ap = ap
+		}
+	}
+	out := make([]NetworkAP, 0, len(keys))
+	for _, k := range keys {
+		g := groups[k]
+		ap := g.ap
+		ap.Active = ap.Active || g.active
+		ap.InUse = ap.InUse || g.active
 		if ap.SSID != "" {
 			if uuid, ok := saved[ap.SSID]; ok {
 				ap.Saved = true
@@ -461,6 +499,19 @@ func joinSaved(saved map[string]string, aps []NetworkAP) []NetworkAP {
 		}
 		out = append(out, ap)
 	}
+	sort.SliceStable(out, func(i, j int) bool {
+		si, sj := out[i].Signal, out[j].Signal
+		if si == sj {
+			return false // input order for ties, and for -1 against -1
+		}
+		if si < 0 {
+			return false
+		}
+		if sj < 0 {
+			return true
+		}
+		return si > sj
+	})
 	return out
 }
 

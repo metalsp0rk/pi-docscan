@@ -58,6 +58,19 @@ this file changed in the same PR first.
 - **Disabled means drained.** A disabled control renders muted and
   consumes its own clicks (`chipBar.disable`, `inert`): the look must
   never leak a tap into the controller.
+- **The same grammar goes dense inside cards** (Network tab walk of the
+  running panel): a list dense enough to need its own actions lives in
+  a recessed **well** — a band of the bg token inside the surface card,
+  the root list's surface-cell-on-bg seam carried indoors (rows painted
+  `surface` on a `surface` card are invisible geometry). The card's
+  buttons ride the well's top band, ABOVE the list: on a 480dp panel a
+  tall column buries anything under it. On the well a secondary button
+  shows its `surface` face; the card's one action may wear
+  `primary`/`onPrimary`; disabled stays inert (muted AND drained).
+  Proof: `settings_network_geometry_test.go`.
+- **Header action cells pin their width** (`netBackW` for Settings
+  Back): a tap target that resizes with the title is a target that
+  moves between frames.
 
 ## Layout discipline (Gio)
 

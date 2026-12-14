@@ -222,15 +222,20 @@ chips flip the radio ("Turning Wi-Fi on…", "Turning Wi-Fi off…").
 "Network control is not installed.", "Network control is not allowed from
 the panel.", "The network service is not running.", "No wireless adapter
 was found.", "Wi-Fi is off.", "Connected to ⟨name⟩.", "Not connected." —
-plus **Disconnect** while connected. **Networks**: one row per access
-point ("Hidden network" for a hidden SSID) with signal, security, and a
-`connected`/`saved` mark; **Rescan** and tap-to-select; **Connect** acts
-on the selection. Only a **saved** row selects: tapping a network with no
-stored secret says "That network needs a password. Set it over SSH." and
-leaves Connect drained — the panel never asks for, stores, or passes a
-password (§ Security), and the on-screen keyboard stays off this section.
-Connections are addressed by their NetworkManager UUID, which the panel
-never displays.
+plus **Disconnect** while connected. **Networks**: one row per
+**network** — the strongest-signal access point represents its SSID
+(connected marks carry over from any of its access points), hidden
+networks keep their own row per access point, and the list is ordered
+strongest signal first ("Hidden network" for a hidden SSID) with signal,
+security, and a `connected`/`saved` mark; **Rescan** and tap-to-select;
+**Connect** acts on the selection. The two actions ride the top of the list, above it —
+never below, where a long list would bury them — and **Connect** is the
+section's primary action. Only a **saved** row selects: tapping a
+network with no stored secret says "That network needs a password. Set
+it over SSH." and leaves Connect drained — the panel never asks for,
+stores, or passes a password (§ Security), and the on-screen keyboard
+stays off this section. Connections are addressed by their
+NetworkManager UUID, which the panel never displays.
 
 **Profiles.** A scrollable list (tap selects; the active profile is
 marked) with **New**, **Rename**, **Delete**, **Apply**, **Update**. New
