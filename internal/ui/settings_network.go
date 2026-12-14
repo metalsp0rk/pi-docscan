@@ -88,6 +88,23 @@ const (
 // netRadioOpts is the Wi-Fi chip bar's two cells, in order.
 var netRadioOpts = []string{netRadioOn, netRadioOffCh}
 
+// Networks-card geometry (single home; design standards: sizes are
+// tokens). The AP table pins its detail columns so values line down
+// the table and the header labels sit exactly above them — the name
+// takes the remainder and truncates. The well is the recessed bg
+// panel the toolbar and rows sit in: surface cells on bg is the root
+// list's grammar (navRow), and a bg token inside a surface card reads
+// as depth. The back cell is width-pinned so the section header never
+// shrinks behind a long title.
+const (
+	netColWSignal unit.Dp = 56
+	netColWSec    unit.Dp = 110
+	netColWState  unit.Dp = 88
+	netWellR      unit.Dp = 10
+	netWellPad    unit.Dp = 10
+	netBackW      unit.Dp = 150
+)
+
 // The Network tab's three result-line slots (lines map keys): one line
 // per card, so a radio answer never overwrites a connect answer.
 const (
@@ -272,7 +289,7 @@ func (a *App) networkConnectionCard(th *material.Theme, st *panelState, gtx layo
 		children := []layout.FlexChild{
 			layout.Rigid(txt(th, sizeBodySp, T.text, networkStatusLine(snap)).Layout),
 			a.netButton(th, n, netKeyDisconnect, netBusyDisconnect, "Disconnect",
-				&n.disconnect, n.isBusy(netKeyDisconnect), !active, func() {
+				&n.disconnect, n.isBusy(netKeyDisconnect), !active, T.surface, T.text, func() {
 					if err := a.ctrl.DisconnectNetwork(a.runCtx); err != nil {
 						n.setLine(netLineConn, networkErrLine(err))
 						return
@@ -288,9 +305,16 @@ func (a *App) networkConnectionCard(th *material.Theme, st *panelState, gtx layo
 	})
 }
 
-// networkNetworksCard: the access-point list with Rescan and Connect.
-// While any controller read runs the list is EMPTY and a spinner with
-// the busy sentence holds its place — the Device tab's pattern exactly.
+// networkNetworksCard: the access-point list. The toolbar (Rescan,
+// Connect) sits at the TOP of the list's recessed well — on a 480dp
+// panel a tall AP column must never bury the actions under it (and
+// the eye travels list → action, not back around). The well paints the
+// bg token inside the surface card, so the rows — tapRowPadded surface
+// faces with bg seams — read as separate cells: the Settings root
+// list's grammar carried into a card (design standards: rows never
+// fuse into a bar). While a controller read runs the list is EMPTY and
+// a spinner with the busy sentence holds its place — the Device tab's
+// pattern exactly.
 func (a *App) networkNetworksCard(th *material.Theme, st *panelState, gtx layout.Context) layout.Dimensions {
 	n := &st.settings.network
 	snap := a.ctrl.NetworkSnapshot()
@@ -308,141 +332,208 @@ func (a *App) networkNetworksCard(th *material.Theme, st *panelState, gtx layout
 	n.setSeam(ctrlBusy, busyLine) // test seam (the railActive precedent)
 
 	return settingsCard(th, gtx, netCardNets, func(gtx layout.Context) layout.Dimensions {
-		col := layout.Flex{Axis: layout.Vertical, Spacing: layout.SpaceEvenly}
-		children := []layout.FlexChild{
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				stack := layout.Stack{Alignment: layout.Center}
-				children := []layout.StackChild{
-					layout.Expanded(func(gtx layout.Context) layout.Dimensions {
-						if ctrlBusy {
-							// Empty list, a place for the spinner
-							// to turn in (the device card's trick).
-							return layout.Dimensions{Size: image.Point{Y: gtx.Dp(unit.Dp(56))}}
-						}
-						if len(snap.APs) == 0 {
-							return txt(th, sizeBodySp, T.faint, netEmptyScan).Layout(gtx)
-						}
-						list := layout.Flex{Axis: layout.Vertical, Spacing: layout.SpaceEvenly}
-						rows := make([]layout.FlexChild, 0, len(snap.APs)+1)
-						rows = append(rows, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-							return a.netAPRow(th, gtx, netColNetwork, netColSignal, netColSec,
-								netColState, T.faint, T.faint, T.faint)
-						}))
-						selected := n.getSelected()
-						for _, ap := range snap.APs {
-							ap := ap
-							sel := ap.Saved && selected != "" && selected == ap.SSID
-							nameCol := T.text
-							if sel {
-								nameCol = T.primary // the tap highlight (primary tint)
-							}
-							rows = append(rows, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-								dims, clicked := tapRowPadded(gtx, n.clickFor(ap.SSID),
-									func(gtx layout.Context) layout.Dimensions {
-										return a.netAPRow(th, gtx, apNameText(ap),
-											apSignalText(ap), apSecurityText(ap), apMarkText(ap),
-											nameCol, T.faint, apMarkColor(ap))
-									})
-								if clicked {
-									// No drag claim anywhere: rows are
-									// buttons, nothing else (widget.List
-									// tap-death rule, design standards).
-									switch {
-									case ap.Saved && sel:
-										n.setSelected("") // tap again to let go
-									case ap.Saved:
-										n.setSelected(ap.SSID) // a NAME; the UUID stays the controller's
-									default:
-										n.setLine(netLineList, netNeedsSecrets)
-									}
+		// Pin the body to the card's width (the dropdown.go idiom):
+		// the well, the toolbar's SpaceBetween, and the row cells all
+		// do width math; with an unpinned Min they shrink-wrap and the
+		// table columns align to nothing.
+		gtx.Constraints.Min.X = gtx.Constraints.Max.X
+		children := []layout.FlexChild{layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return netWell(gtx, func(gtx layout.Context) layout.Dimensions {
+				well := layout.Flex{Axis: layout.Vertical}
+				return well.Layout(gtx,
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						return a.netToolbar(th, st, gtx, ctrlBusy)
+					}),
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						stack := layout.Stack{Alignment: layout.Center}
+						stacked := []layout.StackChild{
+							layout.Expanded(func(gtx layout.Context) layout.Dimensions {
+								if ctrlBusy {
+									// Empty list, a place for the spinner
+									// to turn in (the device card's trick).
+									return layout.Dimensions{Size: image.Point{Y: gtx.Dp(unit.Dp(56))}}
 								}
-								return dims
+								if len(snap.APs) == 0 {
+									return layout.UniformInset(unit.Dp(8)).Layout(gtx,
+										txt(th, sizeBodySp, T.faint, netEmptyScan).Layout)
+								}
+								list := layout.Flex{Axis: layout.Vertical}
+								rows := make([]layout.FlexChild, 0, len(snap.APs)+1)
+								rows = append(rows, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+									// Header: aligned with row content by
+									// carrying the rows' own horizontal
+									// insets (chipPad seam + rowInnerPad).
+									return layout.Inset{
+										Left:  chipPad + rowInnerPad,
+										Right: chipPad + rowInnerPad,
+									}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+										return a.netAPRow(th, gtx, netColNetwork, netColSignal, netColSec,
+											netColState, T.faint, T.faint, T.faint)
+									})
+								}))
+								selected := n.getSelected()
+								for _, ap := range snap.APs {
+									ap := ap
+									sel := ap.Saved && selected != "" && selected == ap.SSID
+									nameCol := T.text
+									if sel {
+										nameCol = T.primary // the tap highlight (primary tint)
+									}
+									rows = append(rows, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+										dims, clicked := tapRowPadded(gtx, n.clickFor(ap.SSID),
+											func(gtx layout.Context) layout.Dimensions {
+												return a.netAPRow(th, gtx, apNameText(ap),
+													apSignalText(ap), apSecurityText(ap), apMarkText(ap),
+													nameCol, T.faint, apMarkColor(ap))
+											})
+										if clicked {
+											// No drag claim anywhere: rows are
+											// buttons, nothing else (widget.List
+											// tap-death rule, design standards).
+											switch {
+											case ap.Saved && sel:
+												n.setSelected("") // tap again to let go
+											case ap.Saved:
+												n.setSelected(ap.SSID) // a NAME; the UUID stays the controller's
+											default:
+												n.setLine(netLineList, netNeedsSecrets)
+											}
+										}
+										return dims
+									}))
+								}
+								return list.Layout(gtx, rows...)
+							}),
+						}
+						if ctrlBusy {
+							stacked = append(stacked, layout.Stacked(func(gtx layout.Context) layout.Dimensions {
+								row := layout.Flex{Axis: layout.Horizontal, Spacing: layout.SpaceEvenly}
+								return row.Layout(gtx,
+									layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+										return spinner(gtx, unit.Dp(24), T.primary)
+									}),
+									layout.Rigid(txt(th, sizeBodySp, T.faint, busyLine).Layout),
+								)
 							}))
 						}
-						return list.Layout(gtx, rows...)
+						return stack.Layout(gtx, stacked...)
 					}),
-				}
-				if ctrlBusy {
-					children = append(children, layout.Stacked(func(gtx layout.Context) layout.Dimensions {
-						row := layout.Flex{Axis: layout.Horizontal, Spacing: layout.SpaceEvenly}
-						return row.Layout(gtx,
-							layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-								return spinner(gtx, unit.Dp(24), T.primary)
-							}),
-							layout.Rigid(txt(th, sizeBodySp, T.faint, busyLine).Layout),
-						)
-					}))
-				}
-				return stack.Layout(gtx, children...)
-			}),
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				row := layout.Flex{Axis: layout.Horizontal, Spacing: layout.SpaceEvenly}
-				return row.Layout(gtx,
-					// Rescan: the controller serializes its own reads,
-					// so NetworkBusy is the honest busy condition; the
-					// button drains its clicks while ANY read runs.
-					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						return layout.UniformInset(chipPad).Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-							if ctrlBusy {
-								lbl := "Rescan"
-								if n.pending() {
-									lbl = netBusyScan
-								}
-								return inert(th, gtx, &n.rescan, lbl, sizeSmallSp)
-							}
-							dims, clicked := tapButton(th, gtx, &n.rescan, "Rescan", T.surface, T.text, sizeSmallSp)
-							if clicked {
-								n.setPending(true)
-								a.ctrl.RequestWifiScan(a.runCtx)
-							}
-							return dims
-						})
-					}),
-					a.netButton(th, n, netKeyConnect, netBusyConnect, "Connect",
-						&n.connect, n.isBusy(netKeyConnect), n.getSelected() == "", func() {
-							ssid := n.getSelected()
-							if err := a.ctrl.ConnectNetwork(a.runCtx, ssid); err != nil {
-								n.setLine(netLineList, networkErrLine(err))
-								return
-							}
-							n.setSelected("")
-							n.setLine(netLineList, netLineConnectOK)
-							a.ctrl.RequestNetworkRefresh(a.runCtx)
-						}),
 				)
-			}),
-		}
+			})
+		})}
 		if line := n.getLine(netLineList); line != "" {
 			children = append(children, layout.Rigid(txt(th, sizeSmallSp, T.faint, line).Layout))
 		}
+		col := layout.Flex{Axis: layout.Vertical}
 		return col.Layout(gtx, children...)
 	})
 }
 
-// netAPRow lays one Networks-card row (or its header): name left; right,
-// three honest slots — signal ("N%" or nothing), security, state mark.
-// chipPad on every cell, and a row is a tapRowPadded button — never a
-// drag claim.
-func (a *App) netAPRow(th *material.Theme, gtx layout.Context, name, signal, sec, mark string, nameCol, detailCol, markCol color.NRGBA) layout.Dimensions {
+// netWell: the recessed bg panel inside a surface card (see the
+// geometry constants' comment for why bg-on-surface is the honest
+// depth cue here). Same paint path as every solid shape (Fill rule).
+func netWell(gtx layout.Context, w layout.Widget) layout.Dimensions {
+	return paintBehind(gtx, T.bg, gtx.Dp(netWellR), func(gtx layout.Context) layout.Dimensions {
+		return layout.UniformInset(netWellPad).Layout(gtx, w)
+	})
+}
+
+// netToolbar: the Networks actions, ABOVE the list. Rescan is a
+// secondary button — on the bg well its surface face finally reads as
+// a shape (on a surface card it was invisible ink). Connect is the
+// tab's CTA: primary-filled when a saved row is selected, inert and
+// drained while nothing is selected or a request runs (design
+// standards: disabled means muted AND drained).
+func (a *App) netToolbar(th *material.Theme, st *panelState, gtx layout.Context, ctrlBusy bool) layout.Dimensions {
+	n := &st.settings.network
 	row := layout.Flex{Axis: layout.Horizontal, Spacing: layout.SpaceBetween}
 	return row.Layout(gtx,
-		layout.Rigid(txt(th, sizeBodySp, nameCol, name).Layout),
+		// Rescan: the controller serializes its own reads, so
+		// NetworkBusy is the honest busy condition; the button drains
+		// its clicks while ANY read runs.
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			inner := layout.Flex{Axis: layout.Horizontal, Spacing: layout.SpaceEvenly}
-			return inner.Layout(gtx,
-				layout.Rigid(txt(th, sizeSmallSp, detailCol, signal).Layout),
-				layout.Rigid(txt(th, sizeSmallSp, detailCol, sec).Layout),
-				layout.Rigid(txt(th, sizeSmallSp, markCol, mark).Layout),
-			)
+			return layout.UniformInset(chipPad).Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				if ctrlBusy {
+					lbl := "Rescan"
+					if n.pending() {
+						lbl = netBusyScan
+					}
+					return inert(th, gtx, &n.rescan, lbl, sizeSmallSp)
+				}
+				dims, clicked := tapButton(th, gtx, &n.rescan, "Rescan", T.surface, T.text, sizeSmallSp)
+				if clicked {
+					n.setPending(true)
+					a.ctrl.RequestWifiScan(a.runCtx)
+				}
+				return dims
+			})
+		}),
+		a.netButton(th, n, netKeyConnect, netBusyConnect, "Connect",
+			&n.connect, n.isBusy(netKeyConnect), n.getSelected() == "",
+			T.primary, T.onPrimary, func() {
+				ssid := n.getSelected()
+				if err := a.ctrl.ConnectNetwork(a.runCtx, ssid); err != nil {
+					n.setLine(netLineList, networkErrLine(err))
+					return
+				}
+				n.setSelected("")
+				n.setLine(netLineList, netLineConnectOK)
+				a.ctrl.RequestNetworkRefresh(a.runCtx)
+			}),
+	)
+}
+
+// netAPRow lays one Networks-card row (or its header): the name takes
+// the remainder and truncates with an ellipsis; the three detail
+// slots are PINNED right-aligned columns (Min.X == Max.X, design
+// standards) separated by chipPad, so every row shares the header's
+// column geometry. A row is a tapRowPadded button — never a drag
+// claim.
+func (a *App) netAPRow(th *material.Theme, gtx layout.Context, name, signal, sec, mark string, nameCol, detailCol, markCol color.NRGBA) layout.Dimensions {
+	row := layout.Flex{Axis: layout.Horizontal}
+	return row.Layout(gtx,
+		layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+			return layout.W.Layout(gtx, netTrunc(th, sizeBodySp, nameCol, name).Layout)
+		}),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return netFixedCol(gtx, netColWSignal, txt(th, sizeSmallSp, detailCol, signal).Layout)
+		}),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return netFixedCol(gtx, netColWSec, txt(th, sizeSmallSp, detailCol, sec).Layout)
+		}),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return netFixedCol(gtx, netColWState, txt(th, sizeSmallSp, markCol, mark).Layout)
 		}),
 	)
+}
+
+// netFixedCol pins the column to an exact width (a chipPad gap before
+// it) and right-aligns the content, so numeric signals and short
+// marks end on a shared line instead of trailing ragged.
+func netFixedCol(gtx layout.Context, w unit.Dp, content layout.Widget) layout.Dimensions {
+	return layout.Inset{Left: chipPad}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+		wpx := gtx.Dp(w)
+		gtx.Constraints.Min.X, gtx.Constraints.Max.X = wpx, wpx
+		return layout.E.Layout(gtx, content)
+	})
+}
+
+// netTrunc: a one-line label that ellipsizes instead of wrapping —
+// a long SSID may never push a row's details off the panel.
+func netTrunc(th *material.Theme, size unit.Sp, col color.NRGBA, s string) material.LabelStyle {
+	l := txt(th, size, col, s)
+	l.MaxLines = 1
+	return l
 }
 
 // netButton is deviceButton's sibling with the busy and disabled
 // conditions handed in: busy renders the tab's own pinned sentence,
 // disabled renders the plain name — both muted AND drained (design
-// standards: the look never leaks a tap into the controller).
-func (a *App) netButton(th *material.Theme, n *settingsNetworkState, key, busyLabel, label string, b *widget.Clickable, busy, disabled bool, run func()) layout.FlexChild {
+// standards: the look never leaks a tap into the controller). The
+// enabled face is the caller's (CTA vs secondary); busy/disabled fall
+// back to the inert surface look, which on a bg well still reads as a
+// drained shape.
+func (a *App) netButton(th *material.Theme, n *settingsNetworkState, key, busyLabel, label string, b *widget.Clickable, busy, disabled bool, bg, fg color.NRGBA, run func()) layout.FlexChild {
 	return layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 		return layout.UniformInset(chipPad).Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 			switch {
@@ -451,7 +542,7 @@ func (a *App) netButton(th *material.Theme, n *settingsNetworkState, key, busyLa
 			case disabled:
 				return inert(th, gtx, b, label, sizeSmallSp)
 			}
-			dims, clicked := tapButton(th, gtx, b, label, T.surface, T.text, sizeSmallSp)
+			dims, clicked := tapButton(th, gtx, b, label, bg, fg, sizeSmallSp)
 			if clicked {
 				n.setBusy(key, true)
 				go func() {

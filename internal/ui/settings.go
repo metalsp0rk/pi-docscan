@@ -373,6 +373,12 @@ func (a *App) layoutSettings(th *material.Theme, st *panelState, gtx layout.Cont
 				d := row.Layout(gtx,
 					layout.Rigid(txt(th, sizeTitleSp, T.text, title).Layout),
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						// Width-pinned cell (see the Network geometry
+						// constants): Back keeps its width whatever the
+						// section title is, so the tap target never
+						// shifts with content.
+						bpx := gtx.Dp(netBackW)
+						gtx.Constraints.Min.X, gtx.Constraints.Max.X = bpx, bpx
 						d, clicked := tapButton(th, gtx, &sst.back, "Back", T.surface, T.text, sizeBodySp)
 						if clicked {
 							// Three-level Back (issue #94): a popup
