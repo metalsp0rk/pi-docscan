@@ -269,14 +269,16 @@ func TestRequestNetworkRefreshJoinsSavedConnections(t *testing.T) {
 	if len(snap.APs) != 3 {
 		t.Fatalf("APs = %+v, want the whole list", snap.APs)
 	}
+	// One row per network, strongest signal first: the hidden row at
+	// 40 outranks "Elsewhere" with an unknown (-1) reading.
 	tests := []struct {
 		ssid      string
 		wantSaved bool
 		wantUUID  string
 	}{
 		{"Café", true, cafeUUID},
-		{"Elsewhere", false, ""},
 		{"", false, ""}, // a hidden row answers no saved name
+		{"Elsewhere", false, ""},
 	}
 	for i, tc := range tests {
 		ap := snap.APs[i]

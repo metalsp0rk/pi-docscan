@@ -664,6 +664,9 @@ func TestNetworkRescanReplacesList(t *testing.T) {
 	replacement := []app.NetworkAP{
 		{SSID: "Depot", BSSID: "aa:bb:cc:00:00:09", Signal: 44, Security: []string{"WPA3"}},
 		{SSID: "Office", BSSID: "aa:bb:cc:00:00:01", Signal: 72, Security: []string{"WPA2"}},
+		// The real world reports per access point: a second Office BSSID
+		// must merge into the network's one row, never double it.
+		{SSID: "Office", BSSID: "aa:bb:cc:00:00:0a", Signal: 50},
 	}
 	h.net.setWorld(info, replacement, saved)
 	h.st.settings.network.rescan.Click()
@@ -674,11 +677,13 @@ func TestNetworkRescanReplacesList(t *testing.T) {
 	if len(snap.APs) != 2 {
 		t.Fatalf("rows after rescan = %d, want 2", len(snap.APs))
 	}
-	if snap.APs[0].SSID != "Depot" || snap.APs[0].Saved {
-		t.Fatalf("first row = %+v, want unsaved Depot", snap.APs[0])
+	// Rescan replaced the list AND ordered it: strongest signal first
+	// (Office 72 outranks Depot 44), the Saved join re-applied.
+	if snap.APs[0].SSID != "Office" || !snap.APs[0].Saved || snap.APs[0].SavedUUID != netTestUUID {
+		t.Fatalf("first row = %+v, want saved Office (signal 72 leads)", snap.APs[0])
 	}
-	if snap.APs[1].SSID != "Office" || !snap.APs[1].Saved || snap.APs[1].SavedUUID != netTestUUID {
-		t.Fatalf("second row = %+v, want saved Office", snap.APs[1])
+	if snap.APs[1].SSID != "Depot" || snap.APs[1].Saved {
+		t.Fatalf("second row = %+v, want unsaved Depot", snap.APs[1])
 	}
 	h.render()
 }
